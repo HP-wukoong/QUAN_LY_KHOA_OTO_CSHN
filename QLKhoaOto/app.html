@@ -323,7 +323,7 @@ function vnCompare(a, b) {
    LƯU TRỮ: máy chủ Python + SQLite (data/qlkhoa.db).
    Mất kết nối → giữ "bản chờ" trong trình duyệt, tự gửi lại khi có kết nối.
    ========================================================= */
-const APP_VER = 2, TOOL_VERSION = '2.6.2';
+const APP_VER = 2, TOOL_VERSION = '2.6.3';
 const HV_TT = { hoc: 'Đang học', baoluu: 'Bảo lưu', bohoc: 'Bỏ học', xong: 'Hoàn thành' };
 function blankDB() {
   return {
@@ -1128,7 +1128,7 @@ function vKhoaDetail(el) {
 function listTab(box, k, list, L) {
   box.innerHTML = `<div class="card">
     ${L ? '' : `<div class="drop" id="dDrop"><b>＋ Thêm học viên từ file Excel (file 2)</b><br>Kéo thả file vào đây, bấm để chọn file, hoặc dán (Ctrl+V) bảng copy từ Excel</div>`}
-    <div class="row" style="margin:14px 0 10px"><input class="in" id="dQ" placeholder="Lọc trong khóa…" style="width:220px"><select class="in" id="dTt"><option value="">Mọi trạng thái</option>${Object.entries(HV_TT).map(([a, b]) => `<option value="${a}">${b}</option>`).join('')}</select>
+    <div class="row" style="margin:14px 0 10px"><input class="in" id="dQ" placeholder="Lọc trong khóa…" style="width:220px"><select class="in" id="dTt"><option value="">Mọi trạng thái</option>${Object.entries(HV_TT).map(([a, b]) => `<option value="${a}">${b}</option>`).join('')}</select><select class="in" id="dGv" title="Lọc theo giáo viên khai thác"></select>
       ${L ? '' : '<button class="btn sm" id="dSort" title="Sắp xếp theo tên riêng → họ → tên đệm">A→Z theo tên</button><button class="btn sm" id="dAdd">＋ Thêm 1 HV tay</button><button class="btn sm" id="dSdt">📞 Nạp SĐT từ file</button>'}
       <span class="sp"></span><span class="small muted">${L ? 'Chỉ xem (đã đóng sổ)' : 'Ô có viền khi rê chuột là sửa được trực tiếp'}</span></div>
     <div class="tbl" id="dT"></div></div>`;
@@ -1136,7 +1136,15 @@ function listTab(box, k, list, L) {
   const gvOpts = sel => `<option value="">—</option>` + gvSorted().map(g => `<option value="${g.id}" ${g.id === sel ? 'selected' : ''}>${esc(g.tenGoi)}</option>`).join('');
   const draw = () => {
     const q = noAcc($('#dQ', box).value), tf = $('#dTt', box).value;
-    const rows = list.filter(h => (!tf || h.tt === tf) && (!q || noAcc(`${h.hoTen} ${h.cccd} ${h.maDK} ${h.sdt} ${h.diaChi} ${gvLabel(h)}`).includes(q)));
+    // lọc theo GV khai thác: danh sách GV có trong khóa + số HV mỗi GV
+    const gvKey = h => h.gvId ? 'id:' + h.gvId : (h.gvGoc || h.gvText) ? 'tx:' + noAcc(h.gvGoc || h.gvText) : 'none';
+    const gvSel = $('#dGv', box), cnt = {};
+    list.forEach(h => { const kk = gvKey(h); (cnt[kk] = cnt[kk] || { n: 0, lb: kk === 'none' ? '— Chưa có GV' : h.gvId ? (gvById(h.gvId)?.tenGoi || gvLabel(h)) : (h.gvGoc || h.gvText) + ' (?)' }).n++; });
+    const cur = gvSel.dataset.k === k.id ? gvSel.value : (dGvKeep[k.id] || '');
+    gvSel.innerHTML = `<option value="">Mọi giáo viên (${list.length})</option>` + Object.entries(cnt).sort((a, b) => (a[0] === 'none') - (b[0] === 'none') || b[1].n - a[1].n || a[1].lb.localeCompare(b[1].lb)).map(([v, o]) => `<option value="${esc(v)}">${esc(o.lb)} (${o.n})</option>`).join('');
+    gvSel.value = cnt[cur] ? cur : ''; gvSel.dataset.k = k.id;
+    const gf = gvSel.value; dGvKeep[k.id] = gf; gvSel.classList.toggle('on', !!gf); gvSel.style.borderColor = gf ? 'var(--blue)' : ''; gvSel.style.fontWeight = gf ? '700' : '';
+    const rows = list.filter(h => (!gf || gvKey(h) === gf) && (!tf || h.tt === tf) && (!q || noAcc(`${h.hoTen} ${h.cccd} ${h.maDK} ${h.sdt} ${h.diaChi} ${gvLabel(h)}`).includes(q)));
     $('#dT', box).innerHTML = rows.length ? `<table><thead><tr><th class="c">STT</th><th>Họ và tên</th><th>Ngày sinh</th><th>CMND/CCCD</th><th>Số điện thoại</th><th>Địa chỉ</th><th>GV khai thác</th><th>Mã ĐKI</th><th>Trạng thái</th><th></th></tr></thead><tbody>
       ${rows.map(h => `<tr data-id="${h.id}" class="${h.id === hlHv ? 'hl' : ''} ${h.tt === 'bohoc' || h.tt === 'baoluu' ? 'out' : ''}"><td class="c">${list.indexOf(h) + 1}</td>
       <td><input class="cell-in" data-f="hoTen" value="${esc(h.hoTen)}" style="min-width:190px;font-weight:600" ${dis}>${hvWarn(h, k).map(w => `<span class="badge b-new" style="margin-left:5px">${esc(w)}</span>`).join('')}</td>
@@ -1158,7 +1166,7 @@ function listTab(box, k, list, L) {
       h[f] = v; if (f === 'maDK') delete h.maTuNguon; if (f === 'cccd') fillFromKho([h]); commit(`Sửa ${FIELD_VN[f] || f} của ${h.hoTen}`); inp.value = v; if (f === 'cccd' || f === 'maDK') render();
     }));
     $$('input.cell-in', T).forEach(inp => inp.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); const tr = inp.closest('tr'); const nx = (e.key === 'ArrowUp' ? tr.previousElementSibling : tr.nextElementSibling); const t = nx && $(`[data-f="${inp.dataset.f}"]`, nx); inp.dispatchEvent(new Event('change')); t && t.focus(); } }));
-    $$('select[data-f="gvId"]', T).forEach(s => s.addEventListener('change', () => { if (lockGuard(k)) return; const h = DB.hv.find(x => x.id === s.closest('tr').dataset.id); h.gvId = s.value; h.gvGoc = ''; if (s.value) { h.gvText = ''; const g = gvById(s.value); g.uses = (g.uses || 0) + 1; } commit(`Đổi GV của ${h.hoTen}`); s.classList.toggle('empty', !s.value); }));
+    $$('select[data-f="gvId"]', T).forEach(s => s.addEventListener('change', () => { if (lockGuard(k)) return; const h = DB.hv.find(x => x.id === s.closest('tr').dataset.id); h.gvId = s.value; h.gvGoc = ''; if (s.value) { h.gvText = ''; const g = gvById(s.value); g.uses = (g.uses || 0) + 1; } commit(`Đổi GV của ${h.hoTen}`); s.classList.toggle('empty', !s.value); draw(); }));
     $$('select[data-tt]', T).forEach(s => s.addEventListener('change', async () => {
       const h = DB.hv.find(x => x.id === s.dataset.tt); const v = s.value;
       let note = '';
@@ -1171,7 +1179,7 @@ function listTab(box, k, list, L) {
     if (hlHv) { const tr = $(`tr[data-id="${hlHv}"]`, box); tr && tr.scrollIntoView({ block: 'center' }); setTimeout(() => { hlHv = null; }, 50); }
   };
   draw();
-  $('#dQ', box).oninput = draw; $('#dTt', box).onchange = draw;
+  $('#dQ', box).oninput = draw; $('#dTt', box).onchange = draw; $('#dGv', box).onchange = draw;
   $('#dSort', box)?.addEventListener('click', () => { list.sort((a, b) => vnCompare(a.hoTen, b.hoTen)).forEach((h, i) => h.order = i); commit('Sắp xếp ' + kCode(k)); render(); toast('Đã sắp xếp theo tên riêng → họ → tên đệm.'); });
   $('#dAdd', box)?.addEventListener('click', () => addHvManual(k));
   $('#dSdt', box)?.addEventListener('click', () => pickFile(f => importSdt(f, k)));
@@ -2513,6 +2521,7 @@ async function vBackup(el) {
   };
 }
 /* ---------- THÙNG RÁC ---------- */
+const dGvKeep = {};   // GV đang lọc của từng khóa (giữ khi vẽ lại)
 const trSel = new Set(); let trFilter = { type: '', q: '' }, trLast = null;
 /* Khôi phục 1 mục thùng rác; trả về '' nếu được, hoặc lý do không khôi phục được */
 function trashRestoreOne(t) {

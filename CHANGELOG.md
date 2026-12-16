@@ -1,5 +1,8 @@
 # Nhật ký thay đổi
 
+## 2.6.3 — 2026-12-16
+- Danh sách học viên trong khóa: thêm ô **lọc theo giáo viên khai thác** (kèm số HV mỗi GV, có mục "— Chưa có GV"); kết hợp được với ô tìm và lọc trạng thái; nhớ lựa chọn theo từng khóa.
+
 ## 2.6.2 — 2026-11-27
 - Sửa dọn dẹp bộ nhớ không giảm được dung lượng:
   - Bản sao lưu giờ được **làm gọn** (chỉ chứa dữ liệu, không kèm lịch sử phiên bản) — nhỏ hơn ~15 lần, khôi phục vẫn đủ dữ liệu. Bản theo tháng giữ thêm nhật ký thay đổi.
