@@ -1,5 +1,16 @@
 # Nhật ký thay đổi
 
+## 2.7.0 — 2026-12-18
+- **🛡 Dữ liệu** (mục mới): trạng thái kho · lưu · mây · khóa chống xóa; cảnh báo nguy hiểm kèm **lý do** và **cách xử lý**.
+- **Kho dữ liệu riêng** chọn lần đầu (khuyên ổ D:): file dữ liệu + toàn bộ sao lưu trong 1 thư mục; mở thẳng thư mục bằng 1 nút.
+- **Đồng bộ mây tức thì**: chọn thư mục Google Drive / OneDrive (tự tìm trên máy) → chép bản gọn ~4 giây sau mỗi lần lưu + 1 bản/ngày.
+- **Khóa chống xóa** (NTFS): cấm xóa / đổi tên kho, file dữ liệu, sao lưu, bản mây; tool giữ khóa thư mục kho khi chạy. Xóa / mở khóa / tắt cần **mật khẩu xóa** (đổi được). Dọn bộ nhớ, xóa hẳn thùng rác cũng cần mật khẩu.
+- **Chuyển ổ an toàn**: chép → kiểm tra SHA-256 từng file → chuyển → khởi động lại → mới dọn chỗ cũ; lỗi giữa chừng thì kho cũ nguyên vẹn.
+- **Cứu hộ**: file dữ liệu mất/hỏng → tự lấy bản tốt mới nhất (cả khi đang chạy); kho bị đổi tên → tự tìm lại; ổ bị rút → báo ngay, không tạo dữ liệu trống; tạo kho mới từ bản trên mây; liên kết kho có sẵn sau khi cài lại máy.
+- Tiêu đề hiện **💾 kho / ☁ mây / ✓ Đã lưu**; dải đỏ cảnh báo khi có nguy hiểm.
+- **Chia sẻ LAN**: nút "⚡ Bật chia sẻ ngay" làm cả 4 bước; "🧪 Tự kiểm tra"; sửa lỗi vào bằng **tên máy** bị chặn.
+- Sửa lỗi bản exe tự khởi động lại (sau cập nhật / chuyển kho) có thể không chạy lên.
+
 ## 2.6.3 — 2026-12-16
 - Danh sách học viên trong khóa: thêm ô **lọc theo giáo viên khai thác** (kèm số HV mỗi GV, có mục "— Chưa có GV"); kết hợp được với ô tìm và lọc trạng thái; nhớ lựa chọn theo từng khóa.
 

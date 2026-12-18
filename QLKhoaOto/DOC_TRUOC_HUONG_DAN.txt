@@ -1,35 +1,34 @@
-﻿QUẢN LÝ KHÓA Ô TÔ CSHN — phiên bản 2.4.0
+﻿QUẢN LÝ KHÓA Ô TÔ CSHN — phiên bản 2.7
 ==========================================
 
-CÀI ĐẶT (1 lần)
-1. Chép cả thư mục QLKhoaOto vào ổ máy, ví dụ D:\QLKhoaOto  (KHÔNG để trong Google Drive/OneDrive).
-2. Bấm đúp TAO_LOI_TAT_DESKTOP.bat để có biểu tượng "Quan ly khoa o to" ngoài màn hình.
-
 MỞ TOOL
-- Bấm đúp CHAY_TOOL.bat (hoặc lối tắt ngoài Desktop). Cửa sổ đen hiện ra và trình duyệt tự mở.
+- Bấm đúp biểu tượng "Quan ly khoa o to" (hoặc QLKhoaOto.exe). Cửa sổ đen hiện ra và trình duyệt tự mở.
 - Giữ cửa sổ đen trong lúc dùng (thu nhỏ được). Tắt cửa sổ đen = tắt tool.
 
-CHUYỂN DỮ LIỆU TỪ BẢN CŨ (1 file HTML)
-- Mở bản HTML cũ → Sao lưu & Cài đặt → "Tải bản sao lưu (.json)".
-- Mở bản mới → Sao lưu & Cài đặt → kéo thả file .json đó vào ô "Kéo thả file…".
-  (hoặc kéo thả lại file QUAN_LY_KHOA_DAO_TAO.xlsm gốc)
+LẦN ĐẦU: CHỌN KHO DỮ LIỆU
+- Tool hỏi "Chọn nơi lưu dữ liệu" → chọn 1 thư mục trên ổ D: (vd D:\QLKhoaOto_DuLieu).
+- Mọi thay đổi được LƯU NGAY vào thư mục này. Góc trên màn hình luôn hiện: 💾 kho, ☁ mây, ✓ Đã lưu.
 
-DỮ LIỆU NẰM Ở ĐÂU
-- data\qlkhoa.db        : toàn bộ dữ liệu (1 file)
-- backups\hang-ngay      : bản đầu ngày + bản mới nhất mỗi ngày (giữ 90 ngày)
-- backups\theo-thang     : 1 bản mỗi tháng (giữ 36 tháng)
-- backups\excel          : 1 file Excel tổng hợp mỗi ngày (mở bằng Excel)
-- backups\truoc-khi-khoi-phuc : bản tự chụp trước mỗi lần khôi phục
-- config.json            : cổng, thư mục sao lưu phụ, chế độ mạng nội bộ
+KHO DỮ LIỆU GỒM
+- QLKhoaOto_DuLieu.db    : toàn bộ dữ liệu (1 file)
+- SaoLuu\hang-ngay       : bản đầu ngày + cuối ngày (giữ 15 ngày làm việc)
+- SaoLuu\theo-thang      : 1 bản mỗi tháng
+- SaoLuu\truoc-khi-khoi-phuc : bản tự chụp trước mỗi lần khôi phục
+- SaoLuu\excel           : 1 file Excel tổng hợp mỗi ngày
+- _KHO_QLKhoaOto.json    : dấu nhận biết kho (để tool tự tìm lại)
 
-NÊN LÀM NGAY
-- Sao lưu & Cài đặt → "Thư mục sao lưu phụ": thêm thư mục Google Drive hoặc ổ USB.
-- Sao lưu & Cài đặt → đặt mã PIN.
+AN TOÀN DỮ LIỆU (mục 🛡 Dữ liệu)
+- Đồng bộ lên mây: chọn thư mục Google Drive / OneDrive trên máy → sau mỗi lần lưu tool tự chép lên.
+- Khóa chống xóa: thư mục kho, file dữ liệu, các bản sao lưu KHÔNG xóa / đổi tên được trong Windows.
+  Muốn xóa tay: "Mở khóa tạm 15 phút" bằng mật khẩu xóa.
+- Chuyển ổ: "Chuyển sang ổ / thư mục khác" → tool chép sang, kiểm tra khớp từng file rồi mới dọn chỗ cũ.
+- Cứu hộ: file dữ liệu mất / hỏng → tool tự lấy bản tốt mới nhất. Ổ bị rút → tool báo, không tạo dữ liệu trống.
+
+CÀI LẠI MÁY / CÀI LẠI TOOL
+- Cài tool → 🛡 Dữ liệu → "Liên kết kho có sẵn" → chọn thư mục kho cũ (vd D:\QLKhoaOto_DuLieu).
+- Mất cả ổ: "Tạo kho mới từ bản sao lưu" → chọn bản trên mây.
 
 DÙNG CHUNG NHIỀU MÁY (mạng nội bộ)
-- Đặt PIN → tick "Cho máy khác trong mạng nội bộ dùng chung" → tắt và mở lại tool.
-- Máy khác mở trình duyệt theo địa chỉ hiện trong cửa sổ đen (http://192.168.x.x:8686/).
-- Windows có thể hỏi cho phép Python qua tường lửa → chọn "Private networks".
-
-CHUYỂN SANG MÁY KHÁC
-- Tắt tool, chép cả thư mục QLKhoaOto sang máy mới (có Python 3.11) là xong.
+- Sao lưu & Cài đặt → "⚡ Bật chia sẻ ngay" (tự đặt PIN, bật, mở tường lửa, khởi động lại).
+- Máy khác mở Chrome/Edge theo địa chỉ hiện ở đó (vd http://192.168.1.10:8686/ hoặc http://TEN-MAY:8686/).
+- Máy khác mặc định CHỈ XEM (xem, chọn, xuất file); muốn cho sửa thì đổi ở "Quyền của máy khác".

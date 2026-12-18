@@ -60,6 +60,33 @@ jobs:
           Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
           if (-not $ok) { Get-Content smoke/data/server.log -ErrorAction SilentlyContinue; throw "exe không chạy được máy chủ" }
 
+      - name: Kiểm thử kho dữ liệu, khóa chống xóa, mây, chuyển ổ, cứu hộ (Windows thật)
+        shell: pwsh
+        run: |
+          Get-Process QLKhoaOto -ErrorAction SilentlyContinue | Stop-Process -Force
+          New-Item -ItemType Directory -Force e2e | Out-Null
+          Copy-Item dist/QLKhoaOto.exe, QLKhoaOto/server.py, QLKhoaOto/app.html e2e/
+          Remove-Item "$env:APPDATA\QLKhoaOto" -Recurse -Force -ErrorAction SilentlyContinue
+          python tools/ci_kho_test.py e2e
+          if ($LASTEXITCODE -ne 0) { Get-Content e2e/data/server.log -Tail 60; throw "Kiểm thử kho thất bại" }
+
+      - name: Tương thích — exe bản đang phát hành chạy server.py mới (máy tự cập nhật)
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          New-Item -ItemType Directory -Force compat | Out-Null
+          gh release download --pattern "QLKhoaOto_Portable_*.zip" --dir compat --clobber
+          Expand-Archive (Get-ChildItem compat/*.zip | Select-Object -First 1).FullName -DestinationPath compat/x -Force
+          Copy-Item QLKhoaOto/server.py, QLKhoaOto/app.html compat/x/QLKhoaOto/ -Force
+          Remove-Item "$env:APPDATA\QLKhoaOto" -Recurse -Force -ErrorAction SilentlyContinue
+          $p = Start-Process -FilePath compat/x/QLKhoaOto/QLKhoaOto.exe -ArgumentList "--no-browser" -WorkingDirectory compat/x/QLKhoaOto -PassThru
+          $ok = $false
+          for ($i = 0; $i -lt 40; $i++) { Start-Sleep -Milliseconds 500; try { $r = Invoke-RestMethod http://127.0.0.1:8686/api/ping; if ($r.app -eq "QLKhoaOtoCSHN") { $ok = $true; break } } catch {} }
+          if ($ok) { $s = Invoke-RestMethod http://127.0.0.1:8686/api/kho/status -Headers @{ "X-QLK" = "1" }; Write-Host "exe cũ + server mới: OK, drive=$($s.drive.type)/$($s.drive.fs) canh bao=$($s.alerts.Count)" }
+          Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+          if (-not $ok) { Get-Content compat/x/QLKhoaOto/data/server.log -Tail 40; throw "exe bản cũ không chạy được server.py mới" }
+
       - name: Dựng bộ cài (Inno Setup)
         shell: pwsh
         run: |
@@ -74,6 +101,7 @@ jobs:
           Compress-Archive -Path portable/QLKhoaOto -DestinationPath "dist/QLKhoaOto_Portable_${{ steps.ver.outputs.version }}.zip" -Force
 
       - name: Đăng bản phát hành
+        if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/')
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}

@@ -1,12 +1,12 @@
 {
-  "version": "2.6.3",
-  "date": "2026-12-16",
-  "notes": "Lọc học viên trong khóa theo giáo viên khai thác",
+  "version": "2.7.0",
+  "date": "2026-12-18",
+  "notes": "Kho dữ liệu riêng tự lưu ngay · đồng bộ mây tức thì · khóa chống xóa có mật khẩu · chuyển ổ an toàn · tự cứu dữ liệu · cảnh báo có lý do · trạng thái trên tiêu đề · chia sẻ LAN 1 nút",
   "files": {
-    "app.html": "13e80639ca6407fff18e45ec20d6d1fda604fdbfcb7d75b925298d2e7b7a5659",
-    "server.py": "4b1a04ecf35f318b5c8a439cea5230b4b4b37140345adabe2608257b32e9c18b",
+    "app.html": "5e08fc141caab2cd99bbcdad0f279267d0e1cbfe826268048e9935bcecf4f087",
+    "server.py": "222fb0e64150b215c9e8e647e95ef54af7fa91d0f462324bf99e146578752e4d",
     "CHAY_TOOL.bat": "05fc61d39f6131be2c53a198b982b3681be3376343d39e7ce57e7748cb777d1f",
     "TAO_LOI_TAT_DESKTOP.bat": "da3b0d696d9dbf73fce5aba98b3596184a6c89f85df9e6c418a120337fa19f75",
-    "DOC_TRUOC_HUONG_DAN.txt": "089ca97e9af383a9f4564cd2ddfd757c6ffd865ae501e9fba9c81a27f7854d2d"
+    "DOC_TRUOC_HUONG_DAN.txt": "01b28b3a0f8a5b591c98e7f53f7ff14627012aa78f926867b785448238403a2e"
   }
 }
