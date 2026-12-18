@@ -2,6 +2,7 @@
 """Kiểm thử thật trên Windows (GitHub Actions): kho dữ liệu, khóa chống xóa NTFS, đồng bộ mây, chuyển kho qua ổ khác, tự cứu dữ liệu.
 Chạy: python tools/ci_kho_test.py <thư mục có QLKhoaOto.exe + server.py + app.html>"""
 import json, os, shutil, subprocess, sys, time, urllib.request, urllib.error
+sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
 APP = os.path.abspath(sys.argv[1])
 U = "http://127.0.0.1:8686"
