@@ -4,7 +4,7 @@
   "notes": "Kho dữ liệu riêng (tự lưu ngay), đồng bộ mây tức thì, khóa chống xóa có mật khẩu, chuyển ổ an toàn (chép → kiểm tra → mới dọn), tự cứu dữ liệu, cảnh báo nguy hiểm có lý do, trạng thái kho/mây trên tiêu đề, bật chia sẻ LAN 1 nút",
   "files": {
     "app.html": "8fc17b7faf474b9cdb5d16baaf9fe2bfc348cbebd6fbff0d6390e4f3afc7095d",
-    "server.py": "9debfe72b75a8203e037945f6775200b4bfd42706670834dac8336d3eb466b52",
+    "server.py": "7201d787e88d760834e2a2c8626686249a0787bc55b4493e221ebe65b28e7a90",
     "CHAY_TOOL.bat": "05fc61d39f6131be2c53a198b982b3681be3376343d39e7ce57e7748cb777d1f",
     "TAO_LOI_TAT_DESKTOP.bat": "da3b0d696d9dbf73fce5aba98b3596184a6c89f85df9e6c418a120337fa19f75",
     "DOC_TRUOC_HUONG_DAN.txt": "089ca97e9af383a9f4564cd2ddfd757c6ffd865ae501e9fba9c81a27f7854d2d"

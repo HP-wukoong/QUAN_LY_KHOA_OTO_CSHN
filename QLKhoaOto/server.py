@@ -986,6 +986,9 @@ def restart_self():
         release_kho_dir()
     except Exception:
         pass
+    if os.environ.get("QLK_RESTART_LOG"):          # chỉ dùng khi kiểm thử: ghi lại màn hình tiến trình mới
+        kw["stdout"] = open(os.path.join(DATA_DIR, f"restart_{int(time.time())}.txt"), "w")
+        kw["stderr"] = subprocess.STDOUT
     pr = subprocess.Popen(args, **kw)
     log(f"Khởi động lại: tiến trình mới pid {pr.pid} ({' '.join(args)})")
     threading.Timer(0.8, lambda: os._exit(0)).start()

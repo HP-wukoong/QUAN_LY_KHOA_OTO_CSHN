@@ -5,6 +5,7 @@ import json, os, shutil, subprocess, sys, time, urllib.request, urllib.error
 sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
 APP = os.path.abspath(sys.argv[1])
+os.environ["QLK_RESTART_LOG"] = "1"
 U = "http://127.0.0.1:8686"
 PW = "11111998"
 FAIL = []
@@ -65,6 +66,9 @@ def wait_kho(path, sec=40):
         print(subprocess.run(["tasklist", "/FI", "IMAGENAME eq QLKhoaOto.exe"], capture_output=True, text=True).stdout)
         try:
             print(open(os.path.join(APP, "data", "server.log"), encoding="utf-8").read()[-3000:])
+            for f in os.listdir(os.path.join(APP, "data")):
+                if f.startswith("restart_"):
+                    print("--- " + f + "\n" + open(os.path.join(APP, "data", f), encoding="utf-8", errors="replace").read()[-3000:])
         except Exception:
             pass
         return {}
