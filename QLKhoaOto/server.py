@@ -155,9 +155,12 @@ if not os.path.exists(CFG_PATH):
 
 
 # ---------------------------------------------------------------- SQLite
-def connect(path=DB_PATH, ro=False):
+def connect(path=DB_PATH, ro=False, create=False):
     if ro:
         con = sqlite3.connect(f"file:{urllib.parse.quote(path)}?mode=ro", uri=True, timeout=30)
+    elif os.path.abspath(path) == os.path.abspath(DB_PATH) and not create:
+        # file dữ liệu chính: KHÔNG BAO GIỜ tự tạo file trống nếu file bị mất (tránh ghi đè bằng dữ liệu rỗng)
+        con = sqlite3.connect(f"file:{urllib.parse.quote(path)}?mode=rw", uri=True, timeout=30)
     else:
         con = sqlite3.connect(path, timeout=30)
         con.execute("PRAGMA journal_mode=WAL")
@@ -167,7 +170,7 @@ def connect(path=DB_PATH, ro=False):
 
 
 def init_db():
-    con = connect()
+    con = connect(create=True)
     con.executescript(
         """
         CREATE TABLE IF NOT EXISTS meta(k TEXT PRIMARY KEY, v TEXT);
@@ -443,6 +446,9 @@ def instance_id():
 
 
 def _bk_paths():
+    if KHO and not os.path.isdir(KHO):
+        # kho tạm mất (ổ rút ra…): tuyệt đối không tạo lại thư mục trống ở đó
+        raise OSError(f"Không thấy thư mục kho {KHO}")
     root = bk_root()
     d = os.path.join(root, "hang-ngay")
     m = os.path.join(root, "theo-thang")
@@ -1105,21 +1111,55 @@ def protect_all():
     try:
         PROT["err"] = ""
         n = sum(1 for x in protected_items() if protect(x))
-        PROT.update(count=n, last=now_iso())
+        PROT.update(count=n, last=now_iso(), dirlock=hold_kho_dir() or bool(DIR_LOCK["h"]))
     finally:
         PROT["busy"] = False
     return PROT
 
 
 def unprotect_all():
+    release_kho_dir()
     for x in protected_items():
         unprotect(x)
     PROT["count"] = 0
 
 
+DIR_LOCK = {"h": None, "path": ""}
+
+
+def hold_kho_dir():
+    """Giữ 1 'tay cầm' vào thư mục kho (không cho chia sẻ quyền xóa) → Windows Explorer không đổi tên / xóa / di chuyển được thư mục kho khi tool đang chạy."""
+    if os.name != "nt" or not KHO or KHO_ERR or DIR_LOCK["h"] or not prot_active():
+        return False
+    try:
+        import ctypes
+        from ctypes import wintypes
+        CreateFileW = ctypes.windll.kernel32.CreateFileW
+        CreateFileW.restype = wintypes.HANDLE
+        h = CreateFileW(KHO, 0x80000000, 0x1 | 0x2, None, 3, 0x02000000, None)   # GENERIC_READ, chia sẻ đọc/ghi (KHÔNG chia sẻ xóa), BACKUP_SEMANTICS
+        if h and h != wintypes.HANDLE(-1).value:
+            DIR_LOCK.update(h=h, path=KHO)
+            return True
+    except Exception as e:
+        log("hold_kho_dir: " + repr(e))
+    return False
+
+
+def release_kho_dir():
+    h = DIR_LOCK.get("h")
+    if h:
+        try:
+            import ctypes
+            ctypes.windll.kernel32.CloseHandle(h)
+        except Exception:
+            pass
+    DIR_LOCK.update(h=None, path="")
+
+
 def unlock_for(minutes):
     """Mở khóa tạm (đã nhập mật khẩu): gỡ khóa toàn bộ, tự khóa lại sau N phút."""
     PROT["until"] = time.time() + max(1, min(120, int(minutes))) * 60
+    release_kho_dir()
     unprotect_all()
     log(f"Mở khóa chống xóa {minutes} phút")
 
@@ -1127,8 +1167,30 @@ def unlock_for(minutes):
         if time.time() >= PROT["until"] - 1:
             PROT["until"] = 0.0
             protect_all()
+            hold_kho_dir()
             log("Tự khóa chống xóa lại")
     threading.Timer(max(1, PROT["until"] - time.time()) + 1, relock).start()
+
+
+_VOL_CACHE = {}
+
+
+def _vol_ps(letter):
+    """Dự phòng khi không có ctypes (bản exe cũ): hỏi Windows qua PowerShell, nhớ kết quả."""
+    letter = (letter or "").upper()
+    if letter in _VOL_CACHE:
+        return _VOL_CACHE[letter]
+    res = ("", "")
+    try:
+        r = subprocess.run(["powershell", "-NoProfile", "-Command",
+                            f"$v=Get-Volume -DriveLetter {letter} -ErrorAction Stop; Write-Output \"$($v.DriveType)|$($v.FileSystemType)\""],
+                           capture_output=True, timeout=15, creationflags=0x08000000)
+        a, _, b = r.stdout.decode("utf-8", "replace").strip().partition("|")
+        res = ({"fixed": "fixed", "removable": "removable", "network": "network", "cd-rom": "cdrom", "ram": "ramdisk"}.get(a.strip().lower(), "?"), b.strip())
+    except Exception:
+        pass
+    _VOL_CACHE[letter] = res
+    return res
 
 
 # ---- Ổ đĩa: loại ổ, hệ thống file (dùng ctypes nếu có; bản exe cũ thiếu thì bỏ qua)
@@ -1154,7 +1216,8 @@ def drive_info(path):
                 if ctypes.windll.kernel32.GetVolumeInformationW(root, None, 0, None, None, None, buf, 64):
                     info["fs"] = buf.value
             except Exception:
-                pass
+                t, fs = _vol_ps(root[:1])
+                info["type"], info["fs"] = t or "?", fs or ""
         else:
             info["type"] = "fixed"
     except Exception:
@@ -1519,6 +1582,52 @@ def cleanup_old_kho():
         log("cleanup_old_kho: " + repr(e))
 
 
+def kho_watchdog():
+    """Canh kho mỗi 5 giây: thư mục kho bị đổi tên → tự tìm lại cạnh đó và liên kết; ổ bị rút → báo ngay; file dữ liệu mất → tự cứu."""
+    global KHO_ERR
+    lost_msg = f"Thư mục kho {KHO} vừa biến mất khi tool đang chạy — ổ bị rút ra, bị đổi tên hoặc bị chuyển đi."
+    while True:
+        time.sleep(5)
+        try:
+            if not KHO or MOVE.get("running"):
+                continue
+            if not os.path.isdir(KHO):
+                par = os.path.dirname(KHO.rstrip("\\/"))
+                cand = []
+                if os.path.isdir(par):
+                    for d in os.listdir(par):
+                        fp = os.path.join(par, d)
+                        if os.path.isfile(os.path.join(fp, KHO_MARK)) and os.path.isfile(os.path.join(fp, KHO_DB)):
+                            try:
+                                with open(os.path.join(fp, KHO_MARK), encoding="utf-8") as f:
+                                    mk = json.load(f)
+                            except Exception:
+                                mk = {}
+                            if mk.get("app") == APP_ID:
+                                cand.append((mk.get("instance") == INSTANCE.get("id"), fp))
+                cand.sort(reverse=True)
+                if cand and cand[0][0]:
+                    log(f"Kho bị đổi tên {KHO} → {cand[0][1]}: tự liên kết lại")
+                    write_ptr({**PTR, "kho": cand[0][1], "set": now_iso(), "renamedFrom": KHO})
+                    restart_self()
+                    return
+                if KHO_ERR != lost_msg:
+                    KHO_ERR = lost_msg
+                    log("MẤT KHO: " + KHO_ERR)
+                continue
+            if KHO_ERR == lost_msg and os.path.isfile(DB_PATH):
+                KHO_ERR = ""
+                log("Kho đã có lại — chạy tiếp bình thường")
+            if not KHO_ERR and not os.path.exists(DB_PATH):
+                with WRITE_LOCK:
+                    startup_rescue()
+        except Exception as e:
+            log("watchdog: " + repr(e))
+
+
+INSTANCE = {"id": ""}
+
+
 def link_kho(path):
     path = os.path.abspath(str(path).strip().strip('"'))
     db = os.path.join(path, KHO_DB)
@@ -1603,10 +1712,15 @@ def startup_rescue():
     if not exists and not KHO and not rescue_candidates():
         return                                  # cài mới hoàn toàn: tạo dữ liệu trống bình thường
     reason = "không thấy file dữ liệu" if not exists else "file dữ liệu bị hỏng / không đọc được"
+    good = []
     for fp, kind in rescue_candidates()[:40]:
         ok, rev, saved = _db_good(fp)
-        if not ok:
-            continue
+        if ok:
+            good.append((rev, saved, fp, kind))
+        if len(good) >= 12:
+            break
+    good.sort(key=lambda x: (x[0], x[1]), reverse=True)     # bản có số phiên bản cao nhất = mới nhất
+    for rev, saved, fp, kind in good:
         try:
             if exists:
                 bad = DB_PATH.replace(".db", f"_HONG_{dt.datetime.now().strftime('%Y%m%d_%H%M%S')}.db")
@@ -1913,6 +2027,8 @@ def auto_update(restart=True):
     """Kiểm tra GitHub; có bản mới thì sao lưu → cài → (chờ lúc rảnh) khởi động lại."""
     if AUTO_UPD["busy"]:
         return {"ok": False, "msg": "Đang cập nhật"}
+    if KHO_ERR:
+        return {"ok": False, "msg": "Chưa kết nối kho dữ liệu — tạm hoãn cập nhật"}
     AUTO_UPD["busy"] = True
     try:
         r = update_check()
@@ -1985,9 +2101,12 @@ def _pin_rec():
     """PIN lưu trong file dữ liệu; có bản đệm trong config để vẫn đăng nhập được khi kho tạm mất kết nối."""
     if KHO_ERR:
         return CFG.get("pin_cache")
-    con = connect()
-    ph = meta_get(con, "pin", None)
-    con.close()
+    try:
+        con = connect()
+        ph = meta_get(con, "pin", None)
+        con.close()
+    except Exception:
+        return CFG.get("pin_cache")              # file dữ liệu tạm không mở được → vẫn trả lời bình thường
     if (ph or None) != (CFG.get("pin_cache") or None):
         CFG["pin_cache"] = ph
         save_cfg(CFG)
@@ -2598,19 +2717,23 @@ def main():
     port = int(CFG.get("port", 8686))
     bind = "0.0.0.0" if CFG.get("cho_phep_mang_noi_bo") else "127.0.0.1"
     url = f"http://127.0.0.1:{port}/"
-    if "--wait-port" in sys.argv:
-        for _ in range(40):
-            if not port_is_ours(port):
-                break
-            time.sleep(0.25)
-    if port_is_ours(port):
+    waiting = "--wait-port" in sys.argv          # khởi động lại: chờ tiến trình cũ nhả cổng, KHÔNG nhảy sang cổng khác
+    if not waiting and port_is_ours(port):
         print("Tool đang chạy rồi — mở trình duyệt.")
         if CFG.get("tu_mo_trinh_duyet", True):
             webbrowser.open(url)
         return
-    try:
-        srv = ThreadingHTTPServer((bind, port), H)
-    except OSError:
+    srv = None
+    deadline = time.time() + (20 if waiting else 0)
+    while srv is None:
+        try:
+            srv = ThreadingHTTPServer((bind, port), H)
+        except OSError:
+            if time.time() < deadline:
+                time.sleep(0.3)
+                continue
+            break
+    if srv is None:
         for p in range(port + 1, port + 20):
             try:
                 srv = ThreadingHTTPServer((bind, p), H)
@@ -2628,6 +2751,12 @@ def main():
     threading.Thread(target=auto_update_loop, daemon=True).start()
     if not KHO_ERR:
         threading.Thread(target=backup_loop, daemon=True).start()
+
+        try:
+            INSTANCE["id"] = instance_id()
+        except Exception:
+            pass
+        threading.Thread(target=kho_watchdog, daemon=True).start()
 
         def after_start():
             time.sleep(4)

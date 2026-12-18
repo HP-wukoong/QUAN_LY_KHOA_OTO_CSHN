@@ -9,6 +9,7 @@ import sys
 import copy, datetime, gzip, hashlib, hmac, json, re, secrets, shutil, socket, sqlite3, subprocess  # noqa: E401,F401
 import threading, time, traceback, urllib.error, urllib.parse, urllib.request, webbrowser  # noqa: E401,F401
 import http.server  # noqa: F401
+import ctypes, ctypes.wintypes, tempfile, zlib, string  # noqa: E401,F401  (khóa thư mục kho, loại ổ đĩa)
 
 BASE = os.path.dirname(sys.executable if getattr(sys, "frozen", False) else os.path.abspath(__file__))
 SRV = os.path.join(BASE, "server.py")

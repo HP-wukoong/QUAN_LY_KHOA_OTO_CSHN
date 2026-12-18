@@ -90,7 +90,7 @@ api("/api/backup/now", {})
 d = api("/api/kho/check", {"path": "D:\\QLK_Kho_Test"})
 print("  ổ D:", d.get("drive"))
 check(d.get("ok"), "thư mục D:\\QLK_Kho_Test hợp lệ")
-check(d.get("drive", {}).get("type") == "fixed" and d["drive"].get("fs") == "NTFS", "nhận đúng ổ cố định NTFS")
+check(d.get("drive", {}).get("type") == "fixed" and d["drive"].get("fs") == "NTFS", f"nhận đúng ổ cố định NTFS: {d.get('drive')}")
 bad = api("/api/kho/check", {"path": APP + "\\kho"})
 check(not bad.get("ok"), "chặn đặt kho trong thư mục chương trình")
 
@@ -111,7 +111,9 @@ check(not try_delete_file(db), "del / Remove-Item KHÔNG xóa được file dữ
 subprocess.run(["powershell", "-NoProfile", "-Command", "Remove-Item -LiteralPath 'D:\\QLK_Kho_Test' -Recurse -Force -ErrorAction SilentlyContinue"], capture_output=True)
 check(os.path.exists(db), "xóa cả thư mục kho cũng KHÔNG mất file dữ liệu")
 rn = subprocess.run(["cmd", "/c", "ren", "D:\\QLK_Kho_Test", "QLK_doi_ten"], capture_output=True)
-check(os.path.exists("D:\\QLK_Kho_Test"), "không đổi tên được thư mục kho")
+check(os.path.exists("D:\\QLK_Kho_Test"), "không đổi tên được thư mục kho (tool đang giữ khóa thư mục)")
+if not os.path.exists("D:\\QLK_Kho_Test") and os.path.exists("D:\\QLK_doi_ten"):
+    os.rename("D:\\QLK_doi_ten", "D:\\QLK_Kho_Test"); time.sleep(8)
 for i in range(5):
     rr = api("/api/rev")
     data = api("/api/state")["data"]
@@ -130,6 +132,18 @@ u = api("/api/kho/unlock", {"pw": PW, "minutes": 1})
 check(u.get("ok") and not deny(db), "mở khóa tạm đúng mật khẩu → gỡ quyền cấm xóa")
 api("/api/kho/unlock", {"pw": PW, "relock": True})
 check(deny(db), "khóa lại ngay được")
+print("== 3b. Đổi tên thư mục kho khi đã mở khóa → tool tự tìm lại")
+api("/api/kho/unlock", {"pw": PW, "minutes": 2})
+time.sleep(1)
+rn = subprocess.run(["cmd", "/c", "ren", "D:\\QLK_Kho_Test", "QLK_Kho_Moi"], capture_output=True)
+check(os.path.exists("D:\\QLK_Kho_Moi"), "khi mở khóa thì đổi tên được")
+s2 = wait_kho("D:\\QLK_Kho_Moi", 40)
+check(s2.get("linked"), f"tool tự nhận ra kho bị đổi tên và liên kết lại: {s2.get('kho')}")
+time.sleep(6)
+api("/api/kho/unlock", {"pw": PW, "relock": True})
+rn = subprocess.run(["cmd", "/c", "ren", "D:\\QLK_Kho_Moi", "QLK_Kho_Test"], capture_output=True)
+check(os.path.exists("D:\\QLK_Kho_Moi"), "khóa lại → không đổi tên được nữa")
+db = "D:\\QLK_Kho_Moi\\QLKhoaOto_DuLieu.db"
 
 print("== 4. Đồng bộ mây (thư mục giả lập Google Drive)")
 cloud = "C:\\GDrive_test\\My Drive"
