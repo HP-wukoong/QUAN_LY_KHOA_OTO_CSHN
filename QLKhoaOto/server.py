@@ -982,6 +982,12 @@ def restart_self():
     kw = {"cwd": BASE}
     if os.name == "nt":
         kw["creationflags"] = 0x00000010  # CREATE_NEW_CONSOLE
+    if getattr(sys, "frozen", False):
+        # Bản exe (PyInstaller 1 file): tiến trình mới PHẢI tự giải nén lại, không dùng thư mục tạm của tiến trình cũ
+        # (thư mục đó bị xóa khi tiến trình cũ thoát → tiến trình mới chết "No module named encodings").
+        env = {k: v for k, v in os.environ.items() if not k.upper().startswith(("_MEI", "_PYI", "TCL_LIBRARY", "TK_LIBRARY"))}
+        env["PYINSTALLER_RESET_ENVIRONMENT"] = "1"
+        kw["env"] = env
     try:
         release_kho_dir()
     except Exception:
