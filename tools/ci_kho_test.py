@@ -58,7 +58,16 @@ def wait_kho(path, sec=40):
                 return s
         except Exception:
             pass
-    return api("/api/kho/status")
+    try:
+        return api("/api/kho/status")
+    except Exception as e:
+        print("   !! máy chủ không trả lời:", e)
+        print(subprocess.run(["tasklist", "/FI", "IMAGENAME eq QLKhoaOto.exe"], capture_output=True, text=True).stdout)
+        try:
+            print(open(os.path.join(APP, "data", "server.log"), encoding="utf-8").read()[-3000:])
+        except Exception:
+            pass
+        return {}
 
 
 def deny(p):

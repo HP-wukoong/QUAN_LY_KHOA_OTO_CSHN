@@ -982,7 +982,12 @@ def restart_self():
     kw = {"cwd": BASE}
     if os.name == "nt":
         kw["creationflags"] = 0x00000010  # CREATE_NEW_CONSOLE
-    subprocess.Popen(args, **kw)
+    try:
+        release_kho_dir()
+    except Exception:
+        pass
+    pr = subprocess.Popen(args, **kw)
+    log(f"Khởi động lại: tiến trình mới pid {pr.pid} ({' '.join(args)})")
     threading.Timer(0.8, lambda: os._exit(0)).start()
 
 # ================================================================ KHO DỮ LIỆU · KHÓA CHỐNG XÓA · ĐỒNG BỘ MÂY · CỨU HỘ
@@ -2711,6 +2716,7 @@ def main():
         sys.stdout.reconfigure(encoding='utf-8', errors='replace')
     except Exception:
         pass
+    log(f"Bắt đầu v{VERSION} pid {os.getpid()} {' '.join(sys.argv[1:])} kho={KHO or '-'}")
     startup_rescue()
     if not KHO_ERR:
         init_db()
