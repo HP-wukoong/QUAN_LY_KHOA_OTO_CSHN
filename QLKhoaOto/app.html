@@ -75,6 +75,12 @@ table{border-collapse:collapse;width:100%}
 .tbl tr.near td:first-child{box-shadow:inset 3px 0 0 var(--green)}
 .num{text-align:right;font-variant-numeric:tabular-nums}
 .c{text-align:center}
+.kchip{font-size:12.5px;padding:6px 10px;border-radius:20px;border:1px solid var(--line);background:#fff;white-space:nowrap;cursor:pointer;font-weight:600}
+.kchip.ok{background:#eaf6ee;border-color:#bfe3c9;color:#1e7a3c}.kchip.warn{background:#fff6e0;border-color:#f0d08a;color:#a86500}.kchip.err{background:#fdecea;border-color:#f0b8b3;color:#c0392b}.kchip.off{color:#7a879c}
+#khoChips{display:flex;gap:6px}
+#khoBanner{display:flex;gap:12px;align-items:center;background:linear-gradient(90deg,#c0392b,#d64541);color:#fff;padding:10px 18px;font-size:13.5px}
+.dtile{margin:0;border-top:4px solid #b9c2d0}.dtile.ok{border-top-color:#2e9e57}.dtile.bad{border-top-color:#d64541;background:#fff8f7}.dtile.mid{border-top-color:#e0a21b}
+.dtile .dv{font-size:22px;font-weight:800;margin:4px 0}.dtile.ok .dv{color:#1e7a3c}.dtile.bad .dv{color:#c0392b}.dtile.mid .dv{color:#a86500}
 .tip{display:inline-flex;align-items:center;justify-content:center;width:17px;height:17px;border-radius:50%;background:#e8a317;color:#fff;font:800 11px/1 Arial,sans-serif;cursor:help;margin-left:6px;vertical-align:middle;flex:none;box-shadow:0 0 0 2px #fff3d1;user-select:none}
 .tip:hover,.tip:focus{background:#c77d00;outline:none}
 #tipBox{position:fixed;z-index:9999;max-width:340px;background:#24324a;color:#fff;font-size:12.5px;line-height:1.5;padding:9px 12px;border-radius:8px;box-shadow:0 8px 24px rgba(0,0,0,.25);pointer-events:none;display:none;white-space:normal}
@@ -170,6 +176,7 @@ select.gv.empty{border-color:#f0c5c0;background:var(--red-l)}
     <button class="nav" data-v="check">✅ Kiểm tra dữ liệu</button>
     <button class="nav" data-v="report">📊 Báo cáo</button>
     <div style="height:8px"></div>
+    <button class="nav" data-v="data">🛡 Dữ liệu <span class="cnt" id="cntData" style="display:none"></span></button>
     <button class="nav" data-v="backup">💾 Sao lưu &amp; Cài đặt</button>
     <button class="nav" data-v="storage">💽 Bộ nhớ</button>
     <button class="nav" data-v="update">🔄 Cập nhật <span class="cnt" id="cntUpd" style="display:none">mới</span></button>
@@ -188,7 +195,8 @@ select.gv.empty{border-color:#f0c5c0;background:var(--red-l)}
       <div class="sp"></div>
       <div class="hs-chip" id="roChip" style="display:none;background:#e8f0fc;color:#1d4f9c;border-color:#b9cdee;cursor:help" title="Máy này truy cập qua mạng ở chế độ CHỈ XEM: xem, tìm, chọn và xuất file được; không sửa, xóa, nạp dữ liệu. Muốn thay đổi hãy làm trên máy chủ.">👁 Chế độ chỉ xem</div>
       <div class="hs-chip" id="hsChip" style="display:none" title="Khóa sắp khai giảng chưa chốt hồ sơ"></div>
-      <div class="bk" id="bkStatus" title="Trạng thái sao lưu"><span class="dot"></span><span>Sao lưu</span></div>
+      <div id="khoChips"></div>
+      <div class="bk" id="bkStatus" title="Trạng thái lưu dữ liệu"><span class="dot"></span><span>Đang kết nối…</span></div>
     </div>
     <div class="view" id="view"></div>
   </main>
@@ -323,7 +331,7 @@ function vnCompare(a, b) {
    LƯU TRỮ: máy chủ Python + SQLite (data/qlkhoa.db).
    Mất kết nối → giữ "bản chờ" trong trình duyệt, tự gửi lại khi có kết nối.
    ========================================================= */
-const APP_VER = 2, TOOL_VERSION = '2.6.3';
+const APP_VER = 2, TOOL_VERSION = '2.7.0';
 const HV_TT = { hoc: 'Đang học', baoluu: 'Bảo lưu', bohoc: 'Bỏ học', xong: 'Hoàn thành' };
 function blankDB() {
   return {
@@ -405,7 +413,7 @@ async function persist(reason) {
   try {
     snapshot = JSON.parse(JSON.stringify(DB));
     const r = await api('/api/state', { body: { baseRev: serverRev, data: snapshot, reason: reason || (DB.log[0]?.msg || '') } });
-    lastSavedAt = r.savedAt; netErr = '';
+    lastSavedAt = r.savedAt; netErr = ''; khoSoon(6000);
     if (r.merged && r.data) {
       if (dirtyAfterSend) {
         /* Có thao tác mới trong lúc gửi: GIỮ bản đang sửa và giữ bản gốc cũ — lượt lưu kế tiếp máy chủ sẽ gộp lại đủ cả hai */
@@ -461,7 +469,9 @@ function renderBk(state) {
   if (netErr) { cls = 'err'; txt = 'MẤT KẾT NỐI — chưa lưu (tự thử lại)'; }
   const v = META.last_verify; if (!netErr && v && v.ok === false) { cls = 'err'; txt = 'Bản sao lưu lỗi — xem mục Sao lưu'; }
   el.innerHTML = `<span class="dot ${cls}"></span><span>${esc(txt)}</span>`;
-  el.title = netErr ? 'Lỗi: ' + netErr + '\nDữ liệu đang giữ tạm trong trình duyệt. Kiểm tra cửa sổ máy chủ (CHAY_TOOL.bat) còn mở không.' : 'Dữ liệu lưu trong data/qlkhoa.db trên máy chủ';
+  if (cls === 'ok' && lastSavedAt) txt = '✓ ' + txt;
+  el.innerHTML = `<span class="dot ${cls}"></span><span>${esc(txt)}</span>`;
+  el.title = netErr ? 'Lỗi: ' + netErr + '\nDữ liệu đang giữ tạm trong trình duyệt và sẽ tự gửi lại. Kiểm tra cửa sổ đen của tool còn mở không.' : `Mọi thay đổi được lưu ngay vào:\n${KST?.db || 'file dữ liệu trên máy chủ'}`;
 }
 function cmpTable(obj, label) {
   const fmt = t => t ? new Date(t).toLocaleString('vi-VN') : '?';
@@ -854,9 +864,10 @@ async function makeAllWorkbook() {
 let ROUTE = { v: 'home' };
 function go(v, p = {}) { $$('#toast div').forEach(d => { if (Date.now() - d.dataset.t > 400) d.remove(); }); ROUTE = { v, ...p }; location.hash = v + (p.id ? '/' + p.id : ''); render(); $('#view').scrollTop = 0; }
 function render() {
+  setTimeout(khoBanner, 0);
   setTimeout(() => roApply(document), 0);
   $$('.nav').forEach(b => b.classList.toggle('on', b.dataset.v === ROUTE.v || (ROUTE.v === 'khoaDetail' && b.dataset.v === 'khoa') || (ROUTE.v === 'import' && b.dataset.v === 'khoa')));
-  const V = { home: vHome, khoa: vKhoa, khoaDetail: vKhoaDetail, import: vImport, hv: vHv, gv: vGv, madk: vMadk, backup: vBackup, lich: vLich, check: vCheck, report: vReport, audit: vAudit, trash: vTrash, help: vHelp, storage: vStorage, update: vUpdate }[ROUTE.v] || vHome;
+  const V = { home: vHome, khoa: vKhoa, khoaDetail: vKhoaDetail, import: vImport, hv: vHv, gv: vGv, madk: vMadk, backup: vBackup, lich: vLich, check: vCheck, report: vReport, audit: vAudit, trash: vTrash, help: vHelp, storage: vStorage, update: vUpdate, data: vData }[ROUTE.v] || vHome;
   $('#view').innerHTML = ''; V($('#view')); refreshCounts(); renderBk();
 }
 function refreshCounts() {
@@ -2188,6 +2199,8 @@ async function lanRender(box) {
     return;
   }
   box.innerHTML = `<div class="row"><h2 style="margin:0">📡 Dùng chung qua mạng nội bộ (LAN)</h2>${tip('Cho các máy tính khác **cùng mạng** (cùng wifi / cùng mạng dây cơ quan) mở tool bằng trình duyệt và **dùng chung 1 dữ liệu** với máy này.\nMáy này là **máy chủ**: phải bật máy và mở tool thì máy khác mới vào được. Dữ liệu và sao lưu chỉ nằm trên máy này.\nNhiều người sửa cùng lúc được — tool tự gộp thay đổi của từng máy.')}<span class="sp"></span>${ready ? '<span class="badge b-run" style="font-size:13px">● Đang chia sẻ</span>' : '<span class="badge b-end" style="font-size:13px">○ Chưa chia sẻ</span>'}</div>
+    <div class="row" style="gap:10px;margin:10px 0;padding:12px;border-radius:10px;background:${ready ? '#eaf6ee' : '#eef3fb'}">${ready ? `<span>✅ <b>Đang chia sẻ.</b> Máy khác mở: <span class="mono" style="font-size:16px;font-weight:700;color:var(--blue)">${esc(urls[0] || '')}</span></span><span class="sp"></span><button class="btn sm" id="lTest">🧪 Tự kiểm tra</button>` : `<span><b>⚡ Bật nhanh:</b> tool tự làm cả 4 bước bên dưới (đặt PIN nếu chưa có → bật → mở tường lửa → khởi động lại).</span><span class="sp"></span><button class="btn pri" id="lAuto">⚡ Bật chia sẻ ngay</button>`}</div>
+    <div id="lTestBox" class="small"></div>
     <p class="small muted" style="margin:6px 0 4px">Làm lần lượt 4 bước dưới đây trên <b>máy này</b> (máy chủ). Chỉ cần làm 1 lần.</p>
     ${step(1, 'Đặt mã PIN', L.pin, L.pin ? 'Máy khác phải nhập PIN này mới vào được.' : 'Đặt PIN ở mục <b>Bảo mật</b> phía trên — bắt buộc để người lạ trong mạng không xem được dữ liệu học viên.', 'Bảo vệ thông tin cá nhân học viên khi mở cho cả mạng.')}
     ${step(2, 'Bật dùng chung', L.on, `<label><input type="checkbox" id="lOn" ${L.on ? 'checked' : ''} ${L.pin ? '' : 'disabled'}> Cho máy khác trong mạng nội bộ dùng chung tool</label>`, 'Tắt lại bất cứ lúc nào để chỉ máy này dùng.')}
@@ -2209,6 +2222,24 @@ async function lanRender(box) {
   const re = () => lanRender(box);
   $('#lOn', box)?.addEventListener('change', async e => { try { await api('/api/config', { body: { cho_phep_mang_noi_bo: e.target.checked } }); toast(e.target.checked ? 'Đã bật. Bấm "Khởi động lại ngay" ở bước 3.' : 'Đã tắt. Khởi động lại để đóng cổng mạng.', 'ok', 7000); re(); } catch (er) { e.target.checked = !e.target.checked; toast(er.message, 'err', 7000); } });
   $('#lRs', box)?.addEventListener('click', restartTool);
+  $('#lAuto', box)?.addEventListener('click', async () => {
+    try {
+      if (!L.pin) {
+        const pin = await modal('🔑 Đặt mã PIN cho máy khác', '<p class="small">Máy khác phải nhập PIN này mới xem được dữ liệu (bảo vệ CCCD học viên).</p><label class="f">PIN (tối thiểu 4 ký tự)<input class="in" id="lp1" type="password" inputmode="numeric"></label><label class="f">Nhập lại<input class="in" id="lp2" type="password" inputmode="numeric"></label>',
+          [{ t: 'Hủy', v: null }, { t: 'Đặt PIN', cls: 'pri', v: bg => { const a = $('#lp1', bg).value; if (a.length < 4) { toast('PIN tối thiểu 4 ký tự.', 'err'); return false; } if (a !== $('#lp2', bg).value) { toast('Hai lần nhập không khớp.', 'err'); return false; } return a; } }]);
+        if (!pin) return;
+        await api('/api/pin', { body: { new: pin } });
+      }
+      await api('/api/config', { body: { cho_phep_mang_noi_bo: true } });
+      if (L.fw === false) { toast('Bấm YES ở hộp thoại quyền quản trị của Windows để mở cổng tường lửa…', 'ok', 8000); const r = await api('/api/lan/firewall', { body: {} }); if (!r.ok) toast('Tường lửa: ' + r.err + ' — vẫn tiếp tục, có thể mở lại ở bước 4.', 'err', 9000); }
+      toast('Đang khởi động lại để mở cổng mạng…', 'ok', 4000); restartTool();
+    } catch (e) { toast(e.message, 'err', 8000); }
+  });
+  $('#lTest', box)?.addEventListener('click', async () => {
+    const t = $('#lTestBox', box); t.textContent = 'Đang thử kết nối…';
+    try { const r = await api('/api/lan/selftest'); t.innerHTML = r.results.map(x => `<div>${x.ok ? '✅' : '⛔'} <span class="mono">${esc(x.url)}</span> ${x.ok ? '— trả lời tốt' : '— ' + esc(x.err)}</div>`).join('') + `<div class="muted" style="margin-top:4px">${r.fw === false ? '⚠ Tường lửa Windows chưa mở cổng — máy khác sẽ bị chặn (làm bước 4).' : 'Máy này nghe kết nối mạng tốt. Nếu máy khác vẫn không vào được: kiểm tra 2 máy cùng mạng, và tường lửa của phần mềm diệt virus.'}</div>`; }
+    catch (e) { t.textContent = e.message; }
+  });
   $$('[name=lRo]', box).forEach(r => r.onchange = async () => { try { await api('/api/config', { body: { may_khac_chi_xem: r.value === '1' } }); toast(r.value === '1' ? 'Máy khác: chỉ xem, chọn & xuất file.' : 'Máy khác: được sửa, xóa như máy chủ.', 'ok', 6000); re(); } catch (e) { toast(e.message, 'err'); } });
   $('#lFw', box)?.addEventListener('click', async ev => { ev.target.disabled = true; ev.target.textContent = 'Đang chờ bấm Yes…'; try { const r = await api('/api/lan/firewall', { body: {} }); toast(r.ok ? 'Đã mở cổng tường lửa.' : r.err, r.ok ? 'ok' : 'err', 8000); } catch (er) { toast(er.message, 'err', 8000); } re(); });
   $$('[data-lcp]', box).forEach(b => b.onclick = async () => toast(await copyText(b.dataset.lcp) ? 'Đã copy địa chỉ.' : 'Không copy được — bôi đen và Ctrl+C.', 'ok'));
@@ -2242,9 +2273,9 @@ async function stClean(what, opt, el) {
     vacuum: ['Thu gọn file dữ liệu?', 'Sắp xếp lại file dữ liệu để trả lại phần trống cho ổ đĩa. Tool sao lưu trước. Mất vài giây, nên làm khi không ai đang nhập.'],
     bancu: ['Xóa bản chương trình cũ?', 'Xóa các bản chương trình cũ, chỉ giữ 1 bản gần nhất để quay lại khi cần.'],
     log: ['Rút gọn nhật ký máy chủ?', 'Chỉ giữ phần nhật ký gần nhất (~200 KB).'] }[what];
-  if (!await confirmBox(T[0], `<p>${T[1]}</p>`, 'Dọn')) return;
+  const pw = await askPw(T[0], T[1]); if (!pw) return;
   if (what === 'vacuum' || what === 'revs') await flushSave();
-  try { const r = await api('/api/storage/clean', { body: { what, ...(opt || {}) } }); toast(`${r.msg}. Giải phóng ${fmtB(r.freed)}.`, 'ok', 7000); stRender(el, r.info); }
+  try { const r = await api('/api/storage/clean', { body: { what, pw, ...(opt || {}) } }); toast(`${r.msg}. Giải phóng ${fmtB(r.freed)}.`, 'ok', 7000); stRender(el, r.info); }
   catch (e) { toast(e.message, 'err', 8000); }
 }
 async function vStorage(el) {
@@ -2357,6 +2388,226 @@ async function verWatch() {
 }
 setInterval(verWatch, 60e3); window.addEventListener('focus', verWatch);
 
+/* ================= 🛡 DỮ LIỆU: kho, đồng bộ mây, khóa chống xóa, chuyển ổ, cứu hộ ================= */
+let KST = null, kstTimer = null;
+const shortPath = p => !p ? '' : p.length > 38 ? p.slice(0, 3) + '…' + p.slice(-32) : p;
+async function khoRefresh() {
+  try { KST = await api('/api/kho/status'); } catch { return KST; }
+  khoChips(); khoBanner(); return KST;
+}
+function khoSoon(ms = 7000) { clearTimeout(kstTimer); kstTimer = setTimeout(khoRefresh, ms); }
+function khoChips() {
+  const box = $('#khoChips'); if (!box || !KST) return;
+  const c = KST.cloud || {};
+  const kho = KST.err ? ['err', '⛔ Mất kết nối kho', KST.err] : KST.linked ? ['ok', `💾 ${shortPath(KST.kho)}`, `Đã liên kết kho dữ liệu:\n${KST.kho}\nMọi thay đổi được lưu ngay vào thư mục này.`] : ['warn', '⚠ Chưa chọn kho dữ liệu', 'Dữ liệu đang nằm trong thư mục chương trình — bấm để chọn kho.'];
+  const cl = !c.root ? ['off', '☁ Chưa đồng bộ mây', 'Chưa bật đồng bộ lên Google Drive / OneDrive.'] : c.err ? ['err', '☁ Mây lỗi', c.err] : c.busy ? ['warn', '☁ Đang đồng bộ…', ''] : c.last ? ['ok', `☁ ${new Date(c.last).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })}`, `Đã đồng bộ lên mây lúc ${fmtT(c.last)} (bản #${c.rev})\n${c.dir}`] : ['warn', '☁ Chờ đồng bộ', c.dir];
+  box.innerHTML = [kho, cl].map(([k, t, ti]) => `<div class="kchip ${k}" title="${esc(ti)}">${esc(t)}</div>`).join('');
+  box.onclick = () => go('data');
+}
+let bannerOff = {};
+function khoBanner() {
+  let b = $('#khoBanner');
+  const d = (KST?.alerts || []).filter(a => a.level === 'danger' && !bannerOff[a.title]);
+  if (!d.length || ROUTE.v === 'data') { b?.remove(); return; }
+  if (!b) { b = document.createElement('div'); b.id = 'khoBanner'; $('#view').before(b); }
+  const a = d[0];
+  b.innerHTML = `<span style="font-size:20px">⛔</span><div style="flex:1"><b>${esc(a.title)}</b> — ${esc(a.why)}${d.length > 1 ? ` <span class="small">(+${d.length - 1} cảnh báo khác)</span>` : ''}</div><button class="btn sm" id="kbGo" style="background:#fff">Xử lý ngay</button><button class="btn sm ghost" id="kbX" title="Ẩn đến khi tải lại trang" style="color:#fff">✕</button>`;
+  $('#kbGo', b).onclick = () => go('data'); $('#kbX', b).onclick = () => { bannerOff[a.title] = 1; khoBanner(); };
+}
+async function askPw(title, why) {
+  return modal('🔐 ' + title, `<p>${why}</p><label class="f">Mật khẩu xóa<input class="in" id="pwIn" type="password" autocomplete="off" style="font-size:18px;letter-spacing:3px"></label><p class="small muted">Thao tác này xóa / gỡ bảo vệ dữ liệu cấp cao nên cần mật khẩu xóa.</p>`,
+    [{ t: 'Hủy', v: null }, { t: 'Xác nhận', cls: 'dan', v: bg => $('#pwIn', bg).value || false }]);
+}
+async function pickFolder(title, start) {
+  if (!/^Win/.test(navigator.platform || '') && !/Windows/.test(navigator.userAgent)) return (await modal(title, `<label class="f">Đường dẫn thư mục<input class="in mono" id="pfP" value="${esc(start || '')}"></label>`, [{ t: 'Hủy', v: null }, { t: 'Chọn', cls: 'pri', v: bg => $('#pfP', bg).value.trim() || false }])) || '';
+  toast('Đang mở hộp thoại chọn thư mục của Windows… (có thể nằm sau cửa sổ trình duyệt)', 'ok', 4000);
+  try { const r = await api('/api/pick-folder', { body: { title, start: start || '' } }); return r.path || ''; } catch (e) { toast(e.message, 'err'); return ''; }
+}
+function alertHtml(a) {
+  const C = { danger: ['#fdecea', '#d64541', '⛔'], warn: ['#fff6e0', '#d48806', '⚠'], info: ['#eaf2fd', '#2f6fd6', 'ℹ'] }[a.level] || ['#eee', '#666', '•'];
+  const act = { choose: 'Chọn kho dữ liệu', move: 'Chuyển kho', cloud: 'Bật đồng bộ mây', prot: 'Bật khóa', link: 'Liên kết / Cứu hộ' }[a.act];
+  return `<div style="display:flex;gap:12px;align-items:flex-start;padding:12px 14px;border-radius:10px;background:${C[0]};border-left:5px solid ${C[1]};margin-bottom:8px"><span style="font-size:20px;line-height:1">${C[2]}</span>
+    <div style="flex:1"><b style="color:${C[1]}">${esc(a.title)}</b><div class="small" style="margin-top:2px"><b>Lý do:</b> ${esc(a.why)}</div>${a.fix ? `<div class="small" style="margin-top:2px"><b>Cách xử lý:</b> ${esc(a.fix)}</div>` : ''}</div>
+    ${act ? `<button class="btn sm" data-kact="${a.act}">${act}</button>` : ''}</div>`;
+}
+async function vData(el) {
+  el.innerHTML = `<h1>🛡 Dữ liệu</h1><p class="sub">Nơi lưu dữ liệu, đồng bộ lên mây, khóa chống xóa, chuyển ổ và cứu hộ.</p><div id="dBox"><div class="empty-st">Đang kiểm tra…</div></div>`;
+  await khoRefresh(); dataRender(el);
+}
+function dataRender(el) {
+  const box = $('#dBox', el); if (!box || !KST) return;
+  const S = KST, c = S.cloud || {}, P = S.prot || {}, D = S.drive || {}, local = SERVER.local !== false;
+  const tile = (ok, ic, t, v, sub) => `<div class="card dtile ${ok === true ? 'ok' : ok === false ? 'bad' : 'mid'}"><div class="small muted">${ic} ${t}</div><div class="dv">${v}</div><div class="small">${sub}</div></div>`;
+  const unlockLeft = P.until > Date.now() / 1000 ? Math.ceil((P.until - Date.now() / 1000) / 60) : 0;
+  box.innerHTML = `
+  <div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:12px">
+    ${tile(S.err ? false : S.linked, '💾', 'KHO DỮ LIỆU', S.err ? 'Mất kết nối' : S.linked ? 'Đã liên kết' : 'Chưa chọn', S.linked ? `<span class="mono">${esc(shortPath(S.kho))}</span>` : S.err ? 'Xem cách xử lý bên dưới' : 'Đang ở thư mục chương trình')}
+    ${tile(netErr || S.err ? false : true, '✓', 'LƯU DỮ LIỆU', S.err ? 'Tạm dừng' : netErr ? 'Chưa lưu được' : 'Tự động', lastSavedAt ? `Lưu lúc ${fmtT(lastSavedAt)} · bản #${serverRev}` : 'Lưu ngay khi có thay đổi')}
+    ${tile(!c.root ? false : c.err ? false : !!c.last, '☁', 'ĐỒNG BỘ MÂY', !c.root ? 'Chưa bật' : c.err ? 'Lỗi' : c.last ? 'Đã đồng bộ' : 'Đang chờ', c.last ? `Lúc ${fmtT(c.last)}` : c.root ? esc(shortPath(c.root)) : 'Google Drive / OneDrive')}
+    ${tile(!P.supported ? null : !P.on ? false : unlockLeft ? null : true, '🔒', 'KHÓA CHỐNG XÓA', !P.supported ? 'Không áp dụng' : !P.on ? 'Đang tắt' : unlockLeft ? `Mở tạm ${unlockLeft}′` : 'Đang bật', !P.supported ? 'Chỉ có trên Windows' : P.on ? `${P.count || 0} mục được bảo vệ` : 'File quan trọng có thể bị xóa nhầm')}
+  </div>
+  ${S.alerts.length ? `<div class="card"><h2 style="margin-top:0">${S.level === 'danger' ? '⛔ Cần xử lý' : '⚠ Lưu ý'} (${S.alerts.length})</h2>${S.alerts.map(alertHtml).join('')}</div>` : '<div class="card note" style="background:#eaf6ee;border-color:#bfe3c9">✅ Mọi thứ an toàn: dữ liệu đã lưu' + (c.root ? ', có bản trên mây' : '') + (P.supported && P.on ? ', file quan trọng đã khóa chống xóa' : '') + '.</div>'}
+  ${S.err ? khoErrCard(S) : `
+  <div class="card"><div class="row"><h2 style="margin:0">💾 Kho dữ liệu</h2>${tip('Thư mục chứa **file dữ liệu đang dùng** và **toàn bộ bản sao lưu**. Mọi thay đổi trong tool được lưu ngay vào đây.\nNên đặt ở ổ D: (không phải ổ C: chứa Windows).')}</div>
+    ${S.linked ? `<div class="row" style="margin:12px 0 6px;gap:10px;flex-wrap:wrap"><span class="mono" style="font-size:18px;font-weight:700;color:var(--blue);word-break:break-all">${esc(S.kho)}</span><span class="sp"></span>
+      ${local ? `<button class="btn pri" data-kopen="${esc(S.kho)}">📂 Mở thư mục kho</button>` : ''}<button class="btn" data-kcp="${esc(S.kho)}">📋 Copy đường dẫn</button></div>
+      <div class="small muted">Ổ ${esc(D.root || '')} ${D.fs ? '· ' + esc(D.fs) : ''} ${D.type === 'fixed' ? '· ổ cố định' : D.type === 'removable' ? '· <b style="color:var(--red)">ổ rời/USB</b>' : ''} ${D.free != null ? `· còn trống <b>${fmtB(D.free)}</b>` : ''} · File dữ liệu: <span class="mono">${esc(S.db.split(/[\\\\/]/).pop())}</span> · Sao lưu: <span class="mono">SaoLuu\\</span></div>
+      ${local ? `<div class="row" style="margin-top:12px;gap:8px"><button class="btn" id="dMove">🚚 Chuyển sang ổ / thư mục khác</button><button class="btn ghost" id="dLink">🔗 Liên kết kho có sẵn</button></div>` : ''}`
+    : `<p style="margin:10px 0">Dữ liệu đang nằm trong thư mục chương trình <span class="mono">${esc(S.db)}</span>. Chọn 1 thư mục riêng (khuyên dùng ổ D:) — tool sẽ <b>sao chép</b> dữ liệu sang, kiểm tra khớp rồi mới dọn chỗ cũ.</p>
+      ${local ? `<div class="row" style="gap:8px"><button class="btn pri" id="dChoose">💾 Chọn kho dữ liệu</button><button class="btn ghost" id="dLink">🔗 Liên kết kho có sẵn</button></div>` : '<p class="small muted">Chỉ làm được trên máy chủ.</p>'}`}
+  </div>
+  <div class="card"><div class="row"><h2 style="margin:0">☁ Đồng bộ lên mây</h2>${tip('Chọn thư mục **Google Drive / OneDrive** đã cài trên máy. Sau **mỗi lần lưu**, tool chép bản gọn của dữ liệu vào đó (~4 giây sau), phần mềm Drive tự đẩy lên mây.\nMáy hỏng / mất máy vẫn lấy lại được từ mây. Mỗi ngày giữ thêm 1 bản trong TheoNgay\\.')}</div>
+    ${c.root ? `<div class="row" style="margin:12px 0 6px;gap:10px;flex-wrap:wrap"><span class="mono" style="font-size:15px;font-weight:600;word-break:break-all">${esc(c.dir)}</span><span class="sp"></span>${local ? `<button class="btn" data-kopen="${esc(c.dir)}">📂 Mở</button>` : ''}<button class="btn pri" id="dSync" ${c.busy ? 'disabled' : ''}>⟳ Đồng bộ ngay</button>${local ? '<button class="btn ghost" id="dCloudOff">Tắt</button>' : ''}</div>
+      <div class="small ${c.err ? '' : 'muted'}" style="${c.err ? 'color:var(--red)' : ''}">${c.err ? '⛔ ' + esc(c.err) : c.last ? `✓ Đồng bộ lần cuối ${fmtT(c.last)} (bản #${c.rev}) — tự chạy sau mỗi lần lưu` : 'Đang chờ lần lưu đầu tiên…'}</div>`
+    : `<p class="small" style="margin:10px 0 8px">Chưa bật. ${local ? 'Chọn thư mục mây có trên máy:' : ''}</p>${local ? `<div id="dClouds" class="row" style="gap:8px;flex-wrap:wrap"><span class="small muted">Đang tìm Google Drive / OneDrive…</span></div>` : ''}`}
+  </div>
+  <div class="card"><div class="row"><h2 style="margin:0">🔒 Khóa chống xóa</h2>${tip('Đặt quyền Windows **"Cấm xóa"** cho: thư mục kho, file dữ liệu, thư mục & file sao lưu, bản trên mây.\nTrong Windows Explorer không xóa / đổi tên / chuyển được các mục này. Tool vẫn lưu và sao lưu bình thường.\nMuốn xóa tay: **Mở khóa tạm** bằng mật khẩu xóa — tự khóa lại sau 15 phút.')}<span class="sp"></span>${P.supported ? `<span class="badge ${P.on && !unlockLeft ? 'b-run' : 'b-miss'}">${P.on ? unlockLeft ? `Mở tạm — khóa lại sau ${unlockLeft} phút` : `● Đang bật · ${P.count || 0} mục` : '○ Đang tắt'}</span>` : ''}</div>
+    ${!P.supported ? '<p class="small muted">Chỉ dùng được trên Windows (ổ NTFS).</p>' : `<p class="small" style="margin:8px 0">Cấm xóa: <b>thư mục kho</b>, <b>file dữ liệu</b>, <b>thư mục SaoLuu và các bản sao lưu</b>, <b>bản trên mây</b>. ${P.err ? `<span style="color:#d48806">⚠ ${esc(P.err)}</span>` : ''}</p>
+      ${local ? `<div class="row" style="gap:8px">${P.on ? (unlockLeft ? '<button class="btn pri" id="dRelock">🔒 Khóa lại ngay</button>' : '<button class="btn" id="dUnlock">🔓 Mở khóa tạm 15 phút</button>') + '<button class="btn ghost" id="dProtOff">Tắt hẳn</button>' : '<button class="btn pri" id="dProtOn">🔒 Bật khóa chống xóa</button>'}<button class="btn ghost" id="dPwChg">Đổi mật khẩu xóa</button></div>` : ''}`}
+  </div>
+  <div class="card"><div class="row"><h2 style="margin:0">🚑 Cứu hộ</h2>${tip('Đường lui khi có sự cố: lấy lại dữ liệu từ bản sao lưu trong kho, bản trên mây hoặc thư mục phụ.\nKhôi phục không xóa gì: bản hiện tại được cất vào "Trước khi khôi phục" để quay lại được.\nKhởi động mà thấy file dữ liệu mất/hỏng, tool **tự** lấy bản tốt mới nhất.')}<span class="sp"></span><button class="btn sm" id="dRsc">Xem các bản có thể khôi phục</button>${local ? '<button class="btn sm ghost" id="dFind">🔎 Tìm dữ liệu cũ trên máy</button>' : ''}</div>
+    <div id="dRscBox" class="small muted" style="margin-top:8px">Tool luôn giữ: bản sao lưu đầu ngày + cuối ngày, 1 bản/tháng, bản trước mỗi lần khôi phục${c.root ? ', bản trên mây (mới nhất + mỗi ngày)' : ''}.</div>
+  </div>`}`;
+  bindData(el, box);
+}
+function khoErrCard(S) {
+  return `<div class="card" style="border:2px solid var(--red)"><h2 style="margin-top:0;color:var(--red)">⛔ Không kết nối được kho dữ liệu</h2><p>${esc(S.err)}</p>
+    <p><b>Tool không tự tạo dữ liệu trống</b> để tránh ghi đè. Chọn 1 trong các cách:</p>
+    <ol style="line-height:1.9"><li>Cắm lại ổ đĩa / đổi lại tên thư mục cho đúng, rồi bấm <b>F5</b>.</li>
+      <li><button class="btn sm" id="dLink">🔗 Liên kết kho ở vị trí mới</button> — nếu đã chuyển thư mục kho sang chỗ khác.</li>
+      <li><button class="btn sm pri" id="dRecover">🚑 Tạo kho mới từ bản sao lưu</button> — khi kho cũ mất hẳn (lấy bản trên mây / sao lưu / thư mục phụ).</li></ol></div>`;
+}
+function bindData(el, box) {
+  const re = async () => { await khoRefresh(); dataRender(el); };
+  $$('[data-kopen]', box).forEach(b => b.onclick = async () => { try { await api('/api/open', { body: { path: b.dataset.kopen } }); } catch (e) { toast(e.message, 'err'); } });
+  $$('[data-kcp]', box).forEach(b => b.onclick = async () => toast(await copyText(b.dataset.kcp) ? 'Đã copy đường dẫn.' : 'Không copy được.', 'ok'));
+  $$('[data-kact]', box).forEach(b => b.onclick = () => ({ choose: () => moveWizard(true), move: () => moveWizard(false), cloud: () => $('#dClouds')?.scrollIntoView({ behavior: 'smooth' }), prot: () => $('#dProtOn')?.click(), link: linkWizard })[b.dataset.kact]?.());
+  $('#dChoose', box) && ($('#dChoose', box).onclick = () => moveWizard(true));
+  $('#dMove', box) && ($('#dMove', box).onclick = () => moveWizard(false));
+  $('#dLink', box) && ($('#dLink', box).onclick = linkWizard);
+  $('#dRecover', box) && ($('#dRecover', box).onclick = recoverWizard);
+  $('#dSync', box) && ($('#dSync', box).onclick = async () => { $('#dSync', box).disabled = true; try { const r = await api('/api/kho/cloud/sync', { body: {} }); toast(r.cloud.err ? 'Đồng bộ lỗi: ' + r.cloud.err : 'Đã đồng bộ lên mây.', r.cloud.err ? 'err' : 'ok', 7000); } catch (e) { toast(e.message, 'err'); } re(); });
+  $('#dCloudOff', box) && ($('#dCloudOff', box).onclick = async () => { const pw = await askPw('Tắt đồng bộ mây', 'Tắt đồng bộ mây là bỏ 1 lớp bảo vệ dữ liệu. Bản đã có trên mây vẫn giữ nguyên.'); if (!pw) return; try { await api('/api/kho/cloud', { body: { path: '', pw } }); toast('Đã tắt đồng bộ mây.', 'ok'); } catch (e) { toast(e.message, 'err', 7000); } re(); });
+  if ($('#dClouds', box)) api('/api/kho/cloud/detect').then(r => {
+    const d = $('#dClouds', box); if (!d) return;
+    d.innerHTML = r.dirs.map(x => `<button class="btn pri" data-cl="${esc(x.path)}">☁ ${esc(x.kind)} <span class="mono small">${esc(x.path)}</span></button>`).join('') + '<button class="btn" id="dClPick">📁 Chọn thư mục khác…</button>' + (r.dirs.length ? '' : '<div class="small muted" style="width:100%">Không thấy Google Drive / OneDrive trên máy. Cài <b>Google Drive cho máy tính</b>, đăng nhập, rồi bấm F5.</div>');
+    const set = async p => { if (!p) return; toast('Đang đồng bộ lần đầu…', 'ok', 2500); try { const x = await api('/api/kho/cloud', { body: { path: p } }); toast(x.ok ? '✓ Đã bật đồng bộ mây — từ giờ mỗi lần lưu sẽ tự chép lên.' : 'Đã bật nhưng lần đầu lỗi: ' + x.cloud.err, x.ok ? 'ok' : 'err', 8000); } catch (e) { toast(e.message, 'err', 8000); } re(); };
+    $$('[data-cl]', d).forEach(b => b.onclick = () => set(b.dataset.cl));
+    $('#dClPick', d).onclick = async () => set(await pickFolder('Chọn thư mục Google Drive / OneDrive', ''));
+  });
+  const prot = async (url, body, okMsg) => { try { await api(url, { body }); toast(okMsg, 'ok', 6000); } catch (e) { toast(e.message, 'err', 7000); } re(); };
+  $('#dProtOn', box) && ($('#dProtOn', box).onclick = () => prot('/api/kho/protect', { on: true }, '🔒 Đã bật khóa chống xóa.'));
+  $('#dProtOff', box) && ($('#dProtOff', box).onclick = async () => { const pw = await askPw('Tắt khóa chống xóa', 'Sau khi tắt, file dữ liệu và sao lưu có thể bị xóa nhầm trong Windows Explorer.'); if (pw) prot('/api/kho/protect', { on: false, pw }, 'Đã tắt khóa chống xóa.'); });
+  $('#dUnlock', box) && ($('#dUnlock', box).onclick = async () => { const pw = await askPw('Mở khóa tạm 15 phút', 'Gỡ quyền "cấm xóa" để bạn thao tác tay trong Windows Explorer. Tự khóa lại sau 15 phút.'); if (pw) prot('/api/kho/unlock', { pw, minutes: 15 }, '🔓 Đã mở khóa tạm 15 phút.'); });
+  $('#dRelock', box) && ($('#dRelock', box).onclick = async () => { const pw = await askPw('Khóa lại ngay', 'Khóa lại các mục quan trọng.'); if (pw) prot('/api/kho/unlock', { pw, relock: true }, '🔒 Đã khóa lại.'); });
+  $('#dPwChg', box) && ($('#dPwChg', box).onclick = async () => {
+    const r = await modal('Đổi mật khẩu xóa', `<label class="f">Mật khẩu hiện tại<input class="in" id="pw0" type="password"></label><label class="f">Mật khẩu mới (tối thiểu 4 ký tự)<input class="in" id="pw1" type="password"></label><label class="f">Nhập lại<input class="in" id="pw2" type="password"></label>`,
+      [{ t: 'Hủy', v: null }, { t: 'Đổi', cls: 'pri', v: bg => { const a = $('#pw1', bg).value; if (a !== $('#pw2', bg).value) { toast('Hai lần nhập không khớp.', 'err'); return false; } return { old: $('#pw0', bg).value, new: a }; } }]);
+    if (r) prot('/api/pw/change', r, 'Đã đổi mật khẩu xóa.');
+  });
+  $('#dRsc', box) && ($('#dRsc', box).onclick = async () => {
+    const d = $('#dRscBox', box); d.innerHTML = 'Đang đọc các bản…';
+    try {
+      const r = await api('/api/kho/rescue'); const K = { 'hang-ngay': 'Sao lưu ngày', 'theo-thang': 'Sao lưu tháng', 'truoc-khi-khoi-phuc': 'Trước khôi phục', may: '☁ Mây', phu: 'Thư mục phụ' };
+      d.innerHTML = r.points.length ? `<div class="tbl"><table><thead><tr><th>Nguồn</th><th>File</th><th>Lưu lúc</th><th class="num">Khóa</th><th class="num">HV</th><th></th></tr></thead><tbody>${r.points.map((p, i) => `<tr><td>${K[p.kind] || p.kind}</td><td class="mono small">${esc(p.name)}</td><td>${fmtT(p.savedAt)}</td><td class="num">${p.nk}</td><td class="num">${p.nh}</td><td><button class="btn sm" data-rp="${i}">Khôi phục</button></td></tr>`).join('')}</tbody></table></div>` : 'Chưa có bản nào.';
+      $$('[data-rp]', d).forEach(b => b.onclick = () => importFromPath(r.points[+b.dataset.rp].path));
+    } catch (e) { d.textContent = e.message; }
+  });
+  $('#dFind', box) && ($('#dFind', box).onclick = findOldData);
+}
+/* Chọn kho lần đầu / chuyển kho: kiểm tra → xác nhận (cảnh báo nêu lý do) → tiến trình từng bước */
+async function moveWizard(first) {
+  const S = KST || await khoRefresh();
+  const sug = S.suggest || (navigator.platform.startsWith('Win') ? 'D:\\QLKhoaOto_DuLieu' : '');
+  const pr = modal(first ? '💾 Chọn kho dữ liệu' : '🚚 Chuyển kho sang ổ / thư mục khác', `
+    <p>${first ? 'Chọn 1 thư mục để tool lưu <b>toàn bộ dữ liệu và sao lưu</b>. Nên chọn ổ <b>D:</b> (không phải ổ C: chứa Windows).' : `Kho hiện tại: <span class="mono">${esc(S.kho)}</span>`}</p>
+    <label class="f">Thư mục kho ${first ? '' : 'mới'}<div class="row" style="gap:6px"><input class="in mono" id="mvP" value="${esc(first ? sug : '')}" placeholder="D:\\QLKhoaOto_DuLieu" style="flex:1"><button class="btn" id="mvPick">📁 Chọn…</button></div></label>
+    <div class="small muted" style="margin-top:8px">Cách làm an toàn: <b>sao chép</b> sang chỗ mới → <b>kiểm tra khớp từng file</b> (SHA-256) → chuyển sang kho mới → khởi động lại → <b>rồi mới dọn</b> chỗ cũ. Mất điện giữa chừng: dữ liệu ở chỗ cũ vẫn nguyên vẹn.</div>`,
+    [{ t: 'Hủy', v: null }, { t: 'Kiểm tra →', cls: 'pri', v: bg => $('#mvP', bg).value.trim() || false }]);
+  const mbg = $$('.modal-bg').pop();
+  $('#mvPick', mbg).onclick = async () => { const p = await pickFolder('Chọn thư mục kho dữ liệu', $('#mvP', mbg).value); if (p) $('#mvP', mbg).value = p; };
+  const path = await pr;
+  if (!path) return;
+  let chk; try { chk = await api('/api/kho/check', { body: { path } }); } catch (e) { return toast(e.message, 'err', 8000); }
+  const d = chk.drive || {};
+  if (!chk.ok) return modal('⛔ Không dùng được thư mục này', `<p class="mono">${esc(chk.path)}</p>${chk.errs.map(e => `<div class="note red small" style="margin:6px 0"><b>Lý do:</b> ${esc(e)}</div>`).join('')}`, [{ t: 'Đóng', cls: 'pri', v: 1 }]).then(() => moveWizard(first));
+  let pw = null;
+  const ok = await modal('Xác nhận ' + (first ? 'chọn kho' : 'chuyển kho'), `<p>Thư mục: <b class="mono">${esc(chk.path)}</b></p>
+    <p class="small">Ổ ${esc(d.root || '')} ${d.fs ? '· ' + esc(d.fs) : ''} · còn trống <b>${fmtB(d.free || 0)}</b> · cần khoảng <b>${fmtB(chk.need || 0)}</b></p>
+    ${chk.warns.map(w => `<div class="note small" style="margin:6px 0;background:#fff6e0;border-color:#f0d08a">⚠ <b>Lưu ý:</b> ${esc(w)}</div>`).join('')}
+    ${!first && S.linked ? '<label class="f" style="margin-top:10px">Mật khẩu xóa (để dọn kho cũ sau khi chuyển xong)<input class="in" id="mvPw" type="password"></label>' : ''}
+    <p class="small muted">Trong lúc chuyển (vài giây – vài phút), tool tạm ngưng nhận thay đổi mới.</p>`,
+    [{ t: 'Hủy', v: null }, { t: first ? '💾 Dùng thư mục này' : '🚚 Bắt đầu chuyển', cls: 'pri', v: bg => { pw = $('#mvPw', bg)?.value || null; return true; } }]);
+  if (!ok) return;
+  await flushSave();
+  try { await api('/api/kho/move', { body: { path: chk.path, pw } }); } catch (e) { return toast(e.message, 'err', 9000); }
+  moveProgress(chk.path);
+}
+async function moveProgress(target) {
+  const ov = document.createElement('div'); ov.className = 'modal-bg';
+  const steps = ['Kiểm tra thư mục đích', 'Sao chép file dữ liệu', 'Sao chép các bản sao lưu', 'Kiểm tra khớp từng file', 'Ghi nhận kho mới', 'Khởi động lại trên kho mới', 'Dọn thư mục cũ'];
+  ov.innerHTML = `<div class="modal" style="max-width:560px"><header>🚚 Đang chuyển dữ liệu</header><div class="mb"><div class="mono small" style="margin-bottom:10px">→ ${esc(target)}</div><div id="mvSteps"></div><div style="height:8px;background:var(--gray-l);border-radius:4px;margin:14px 0 6px;overflow:hidden"><div id="mvBar" style="height:100%;width:2%;background:var(--blue);transition:width .3s"></div></div><div class="small muted" id="mvMsg">Bắt đầu…</div><p class="small" style="margin-top:12px">⚠ Đừng tắt máy / tắt cửa sổ đen của tool cho tới khi xong.</p></div></div>`;
+  document.body.appendChild(ov);
+  const draw = (step, msg, pct) => { $('#mvSteps', ov).innerHTML = steps.map((s, i) => `<div style="padding:3px 0;${i + 1 < step ? 'color:var(--green)' : i + 1 === step ? 'font-weight:700' : 'color:#9aa6b8'}">${i + 1 < step ? '✓' : i + 1 === step ? '▶' : '○'} ${s}</div>`).join(''); $('#mvBar', ov).style.width = pct + '%'; $('#mvMsg', ov).textContent = msg; };
+  draw(1, 'Bắt đầu…', 2);
+  for (let i = 0; i < 1200; i++) {
+    await new Promise(r => setTimeout(r, 700));
+    let m = null, st = null;
+    try { m = await api('/api/kho/move'); } catch { draw(6, 'Đang khởi động lại trên kho mới…', 96); continue; }
+    if (m.err) { ov.remove(); await modal('⛔ Chuyển kho thất bại', `<p><b>Lý do:</b> ${esc(m.err)}</p><p>✅ <b>Kho cũ giữ nguyên, không mất dữ liệu.</b> Các file đã chép dở ở thư mục mới đã được dọn.</p>`, [{ t: 'Đóng', cls: 'pri', v: 1 }]); return go('data'); }
+    if (m.running) { draw(m.step, m.msg, m.pct); continue; }
+    try { st = await api('/api/kho/status'); } catch { continue; }
+    if (st.linked && st.kho && st.kho.toLowerCase().replace(/[\\/]+$/, '') === target.toLowerCase().replace(/[\\/]+$/, '')) {
+      draw(7, 'Đang dọn thư mục cũ…', 98); await new Promise(r => setTimeout(r, 5000));
+      draw(8, '✓ Hoàn tất', 100); await new Promise(r => setTimeout(r, 700));
+      location.hash = 'data'; location.reload(); return;
+    }
+  }
+}
+async function linkWizard() {
+  const ov = toast('Đang tìm các kho dữ liệu trên máy…', 'ok', 4000);
+  let found = []; try { found = (await api('/api/kho/scan')).found; } catch { }
+  const p = await modal('🔗 Liên kết kho có sẵn', `<p class="small">Dùng khi cài lại máy / cài lại tool, hoặc kho đã chuyển chỗ. Tool dùng ngay dữ liệu trong kho, không sao chép.</p>
+    ${found.length ? found.map((f, i) => `<label class="row" style="gap:8px;padding:8px;border:1px solid var(--line);border-radius:8px;margin:6px 0"><input type="radio" name="lk" value="${i}" ${i === 0 ? 'checked' : ''} ${f.current ? 'disabled' : ''}><div style="flex:1"><b class="mono">${esc(f.path)}</b>${f.current ? ' <span class="badge b-run">đang dùng</span>' : ''}<div class="small muted">${f.ok ? `${f.nk} khóa · ${f.nh} học viên · lưu lúc ${fmtT(f.savedAt)}` : '⚠ file dữ liệu lỗi'}</div></div></label>`).join('') : '<p class="small muted">Không tự tìm thấy kho nào.</p>'}
+    <label class="f">Hoặc nhập / chọn thư mục kho<div class="row" style="gap:6px"><input class="in mono" id="lkP" placeholder="D:\\QLKhoaOto_DuLieu" style="flex:1"></div></label>`,
+    [{ t: 'Hủy', v: null }, { t: '📁 Chọn thư mục…', v: '__pick' }, { t: 'Liên kết', cls: 'pri', v: bg => $('#lkP', bg).value.trim() || (found[+($('input[name=lk]:checked', bg)?.value ?? -1)] || {}).path || false }]);
+  let path = p === '__pick' ? await pickFolder('Chọn thư mục kho dữ liệu (có file QLKhoaOto_DuLieu.db)', '') : p;
+  if (!path) return;
+  if (!await confirmBox('Liên kết kho này?', `<p class="mono">${esc(path)}</p><p>Tool sẽ khởi động lại và dùng dữ liệu trong kho này. Kho đang dùng (nếu có) giữ nguyên, không bị xóa.</p>`, 'Liên kết')) return;
+  try { await flushSave(); await api('/api/kho/link', { body: { path } }); } catch (e) { return toast(e.message, 'err', 9000); }
+  waitReload('data');
+}
+async function recoverWizard() {
+  let pts = []; try { pts = (await api('/api/kho/rescue')).points; } catch { }
+  if (!pts.length) { try { pts = ((await api('/api/import/scan', { body: {} })).files || []).map(f => ({ path: f.path, name: f.name, kind: 'tìm thấy', savedAt: f.savedAt || f.mtime, nk: f.nk, nh: f.nh })); } catch { } }
+  const r = await modal('🚑 Tạo kho mới từ bản sao lưu', `<p class="small">Chọn bản dữ liệu còn tốt (mới nhất ở trên):</p>
+    ${pts.length ? pts.slice(0, 10).map((p, i) => `<label class="row" style="gap:8px;padding:6px 8px;border:1px solid var(--line);border-radius:8px;margin:4px 0"><input type="radio" name="rp" value="${i}" ${i === 0 ? 'checked' : ''}><div style="flex:1"><b>${esc(p.name)}</b> <span class="small muted">${esc(p.kind)}</span><div class="small muted">${p.nk} khóa · ${p.nh} HV · lưu ${fmtT(p.savedAt)}</div></div></label>`).join('') : '<p class="note red small">Không tìm thấy bản nào. Kéo thả file .db / .json vào cửa sổ tool, hoặc cắm lại ổ chứa kho.</p>'}
+    <label class="f" style="margin-top:10px">Thư mục kho mới<input class="in mono" id="rcP" value="D:\\QLKhoaOto_DuLieu"></label>`,
+    [{ t: 'Hủy', v: null }, { t: 'Tạo kho & khôi phục', cls: 'pri', v: bg => { const i = $('input[name=rp]:checked', bg); return i ? { src: pts[+i.value].path, path: $('#rcP', bg).value.trim() } : false; } }]);
+  if (!r) return;
+  try { await api('/api/kho/recover', { body: r }); } catch (e) { return toast(e.message, 'err', 9000); }
+  waitReload('data');
+}
+async function waitReload(hash) {
+  $('#view').innerHTML = '<div class="empty-st">Đang khởi động lại…</div>';
+  await new Promise(r => setTimeout(r, 2500));
+  for (let i = 0; i < 40; i++) { await new Promise(r => setTimeout(r, 750)); try { const r = await fetch('/api/ping'); if (r.ok) { location.hash = hash; location.reload(); return; } } catch { } }
+}
+/* Màn hình khi mất kết nối kho (khởi động) */
+async function khoErrScreen() {
+  await khoRefresh();
+  document.querySelectorAll('.nav').forEach(n => n.disabled = n.dataset.v !== 'data');
+  ROUTE = { v: 'data' };
+  const el = $('#view'); el.innerHTML = `<h1>🛡 Dữ liệu</h1><div id="dBox"></div>`; dataRender(el);
+}
+
+async function firstKho() {
+  const r = await modal('💾 Chọn nơi lưu dữ liệu', `<p>Tool cần <b>1 thư mục riêng</b> để lưu dữ liệu và các bản sao lưu — mọi thay đổi sẽ <b>tự lưu ngay</b> vào đó.</p>
+    <ul class="small" style="line-height:1.8"><li>Nên chọn ổ <b>D:</b> (cài lại Windows không mất).</li><li>Tool sao chép dữ liệu hiện có sang, kiểm tra khớp rồi mới dọn chỗ cũ.</li><li>Thư mục được <b>khóa chống xóa</b>; muốn xóa phải có mật khẩu.</li></ul>`,
+    [{ t: 'Để sau', v: 'later' }, { t: '🔗 Đã có kho (cài lại máy)', v: 'link' }, { t: '💾 Chọn thư mục…', cls: 'pri', v: 'go' }]);
+  if (r === 'later') { sessionStorage.setItem('qlk_kho_later', '1'); toast('Chưa chọn kho — dữ liệu vẫn đang ở thư mục chương trình (xem 🛡 Dữ liệu).', 'err', 7000); }
+  else if (r === 'link') linkWizard(); else if (r === 'go') moveWizard(true);
+}
 let UPD = null;
 async function dailyUpdateCheck() {
   try { setTimeout(() => { const c = $('#cntUpd'); if (c) c.style.display = UPD && UPD.newer ? '' : 'none'; }, 4000); const k = 'qlk_upd_' + todayISO(); const c = localStorage.getItem(k); if (c) { UPD = JSON.parse(c); return; } UPD = await api('/api/update/check'); if (UPD.ok) localStorage.setItem(k, JSON.stringify(UPD)); if (UPD.newer && ROUTE.v === 'home') render(); } catch { }
@@ -2440,7 +2691,7 @@ async function vBackup(el) {
     <div id="bRes"></div></div>
   <div class="card"><div class="row"><h2 style="margin:0">📁 Đường dẫn dữ liệu &amp; sao lưu</h2>${tip('Nơi tool lưu từng loại file trên máy. Nút **📂 Mở** mở thư mục trong Windows Explorer, nút **📋** copy đường dẫn.\n**Mã đơn vị** và **ID bản cài** nằm trong tên/nhãn file sao lưu để không nhầm với file của máy hay đơn vị khác.')}<span class="sp"></span><span class="small muted">Máy <b>${esc(P.host)}</b> · Mã đơn vị <b>${esc(P.maDonVi)}</b> · ID bản cài <b class="mono">${esc(P.instance)}</b></span></div>
     <div class="tbl" style="margin-top:10px"><table><tbody>${pathRows.map(([lb, pth, ok]) => `<tr><td style="width:230px"><b>${lb}</b>${PT_TIP[lb] ? tip(PT_TIP[lb]) : ''}</td><td class="mono small" style="white-space:normal;word-break:break-all">${esc(pth)}${ok === false ? ' <span class="badge b-miss">không thấy</span>' : ''}</td><td style="white-space:nowrap;width:150px">${pathBtns(pth)}</td></tr>`).join('')}</tbody></table></div>
-    <div class="grid" style="grid-template-columns:1fr 2fr auto;gap:10px;margin-top:12px;align-items:end"><label class="f"><span>Mã đơn vị (trong tên file)${tip('Mã ngắn của đơn vị, vd **CSHN**. Có mặt trong tên mọi file sao lưu (QLKhoaOto-CSHN_ngày.db) để nhìn tên là biết file của đơn vị nào.')}</span><input class="in" id="cMa" value="${esc(cfg.ma_don_vi || 'CSHN')}"></label><label class="f"><span>Thư mục sao lưu chính ${tip('Muốn để bản sao lưu ở ổ khác (vd **D:\\SaoLuu_QLKhoaOto**) để cài lại Windows không mất, thì gõ đường dẫn rồi bấm Lưu. Bản cũ vẫn nằm ở chỗ cũ.')} <span class="small muted">— để trống = <span class="mono">${esc(P.tool)}\\backups</span></span></span><input class="in" id="cRoot" value="${esc(cfg.thu_muc_sao_luu || '')}" placeholder="vd D:\\SaoLuu_QLKhoaOto"></label><button class="btn pri" id="cPathSave">Lưu</button></div>
+    <div class="grid" style="grid-template-columns:1fr 2fr auto;gap:10px;margin-top:12px;align-items:end"><label class="f"><span>Mã đơn vị (trong tên file)${tip('Mã ngắn của đơn vị, vd **CSHN**. Có mặt trong tên mọi file sao lưu (QLKhoaOto-CSHN_ngày.db) để nhìn tên là biết file của đơn vị nào.')}</span><input class="in" id="cMa" value="${esc(cfg.ma_don_vi || 'CSHN')}"></label><label class="f"><span>Thư mục sao lưu chính ${tip('Muốn để bản sao lưu ở ổ khác (vd **D:\\SaoLuu_QLKhoaOto**) để cài lại Windows không mất, thì gõ đường dẫn rồi bấm Lưu. Bản cũ vẫn nằm ở chỗ cũ.')} <span class="small muted">— để trống = <span class="mono">${esc(P.tool)}\\backups</span></span></span><input class="in" id="cRoot" value="${esc(KST?.linked ? KST.bk : cfg.thu_muc_sao_luu || '')}" placeholder="vd D:\\SaoLuu_QLKhoaOto" ${KST?.linked ? 'disabled title="Đã có kho dữ liệu — sao lưu luôn nằm trong kho\\SaoLuu. Đổi chỗ: 🛡 Dữ liệu → Chuyển kho."' : ''}></label><button class="btn pri" id="cPathSave">Lưu</button></div>
     <p class="small muted">Mỗi thư mục sao lưu có file <b>_THONG_TIN_SAO_LUU.txt</b> ghi rõ: tool nào, mã đơn vị, ID bản cài, máy tính, file dữ liệu gốc → nhìn vào là biết, không nhầm với file khác.</p></div>
   <div class="grid g2">
   <div class="card"><h2>Thư mục sao lưu phụ${tip('Mỗi lần sao lưu, tool **chép thêm** 1 bản vào các thư mục ở đây.\nNên chọn thư mục Google Drive / OneDrive đã đồng bộ trên máy (dữ liệu lên mây) hoặc ổ USB.\n⚠ Thư mục phải là ổ/thư mục trên máy này; USB chưa cắm thì bỏ qua lần đó.')}</h2><p class="small muted">Mỗi bản sao lưu được chép thêm vào các thư mục này (thư mục con <b>QLKhoaOto_SaoLuu</b>). Gõ đường dẫn, mỗi dòng 1 thư mục — vd <span class="mono">G:\\My Drive\\SaoLuu</span> hoặc ổ USB <span class="mono">E:\\</span>.</p>
@@ -2563,6 +2814,8 @@ function vTrash(el) {
   const purgeMany = async (items, title) => {
     const hvN = items.reduce((n, t) => n + (t.type === 'khoa' ? (t.hvs || []).length : 0), 0);
     if (!await confirmBox(title, `<p>Xóa vĩnh viễn <b>${items.length}</b> mục${hvN ? ` (gồm ${hvN} học viên trong các khóa)` : ''}:</p><div class="small" style="max-height:200px;overflow:auto;background:var(--gray-l);padding:8px;border-radius:6px">${items.slice(0, 60).map(t => '• ' + esc(t.label)).join('<br>')}${items.length > 60 ? `<br>… và ${items.length - 60} mục nữa` : ''}</div><p class="small muted">Không khôi phục được từ thùng rác nữa (vẫn còn trong các bản sao lưu cũ).</p>`, `Xóa hẳn ${items.length} mục`, true)) return;
+    const pw = await askPw('Xóa hẳn khỏi thùng rác', `Xóa vĩnh viễn ${items.length} mục — không khôi phục từ thùng rác được nữa.`); if (!pw) return;
+    try { await api('/api/pw/check', { body: { pw } }); } catch (e) { return toast(e.message, 'err', 7000); }
     const del = new Set(items.map(t => t.id)); DB.trash = DB.trash.filter(t => !del.has(t.id)); del.forEach(i => trSel.delete(i));
     commit(`Xóa hẳn ${items.length} mục khỏi thùng rác` + (items.length === 1 ? ': ' + items[0].label : '')); toast(`Đã xóa hẳn ${items.length} mục.`, 'ok'); render();
   };
@@ -2717,6 +2970,7 @@ document.addEventListener('visibilitychange', () => { if (document.visibilitySta
     return;
   }
   if (SERVER.needPin && !SERVER.authed) await loginFlow();
+  if (SERVER.khoErr) return khoErrScreen();
   try {
     const st = await api('/api/state');
     serverRev = st.rev; lastSavedAt = st.savedAt;
@@ -2740,6 +2994,8 @@ document.addEventListener('visibilitychange', () => { if (document.visibilitySta
   const [v, id] = location.hash.replace('#', '').split('/');
   if (v && v !== 'import') ROUTE = { v, id }; render();
   setTimeout(f5Update, 2500); setTimeout(verWatch, 5000);
+  khoRefresh().then(S => { setInterval(khoRefresh, 30e3); const n = (S?.alerts || []).filter(a => a.level === 'danger').length, c = $('#cntData'); if (c && n) { c.textContent = n; c.style.display = ''; c.style.background = '#c0392b'; }
+    if (S && !S.linked && !S.err && SERVER.local !== false && !READONLY && !sessionStorage.getItem('qlk_kho_later')) firstKho(); });
   setTimeout(hsNotify, 2000); setInterval(() => { hsNotify(); refreshCounts(); }, 60 * 60e3);
 })();
 </script>

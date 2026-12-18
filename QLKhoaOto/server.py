@@ -27,15 +27,64 @@ import urllib.request
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "2.6.3"
+VERSION = "2.7.0"
 APP_ID = "QLKhoaOtoCSHN"
 BASE = os.path.dirname(os.path.abspath(__file__))
-DATA_DIR = os.path.join(BASE, "data")
-BK_DIR = os.path.join(BASE, "backups")
-DB_PATH = os.path.join(DATA_DIR, "qlkhoa.db")
+DATA_DIR = os.path.join(BASE, "data")              # chỗ cũ (chưa chọn kho) + nhật ký máy chủ
 CFG_PATH = os.path.join(BASE, "config.json")
 LOG_PATH = os.path.join(DATA_DIR, "server.log")
 HTML_PATH = os.path.join(BASE, "app.html")
+
+# ---- KHO DỮ LIỆU: 1 thư mục người dùng chọn, chứa file dữ liệu đang dùng + toàn bộ sao lưu.
+#      Đường dẫn kho ghi ở 2 nơi (cạnh tool + %APPDATA%) để cài lại / di chuyển tool vẫn tìm thấy.
+KHO_DB = "QLKhoaOto_DuLieu.db"
+KHO_MARK = "_KHO_QLKhoaOto.json"
+PTR_NAME = "kho.json"
+
+
+def _appdata_ptr():
+    root = os.environ.get("APPDATA") or os.path.join(os.path.expanduser("~"), ".config")
+    return os.path.join(root, "QLKhoaOto", PTR_NAME)
+
+
+def read_ptr():
+    for fp in (os.path.join(BASE, PTR_NAME), _appdata_ptr()):
+        try:
+            with open(fp, "r", encoding="utf-8") as f:
+                d = json.load(f)
+            if d.get("kho"):
+                return d
+        except Exception:
+            pass
+    return {}
+
+
+def write_ptr(d):
+    """Ghi con trỏ kho (ghi tạm rồi đổi tên → không bao giờ dở dang)."""
+    ok = 0
+    for fp in (os.path.join(BASE, PTR_NAME), _appdata_ptr()):
+        try:
+            os.makedirs(os.path.dirname(fp), exist_ok=True)
+            with open(fp + ".tmp", "w", encoding="utf-8") as f:
+                json.dump(d, f, ensure_ascii=False, indent=2)
+                f.flush()
+                os.fsync(f.fileno())
+            os.replace(fp + ".tmp", fp)
+            ok += 1
+        except Exception:
+            pass
+    if not ok:
+        raise OSError("Không ghi được vị trí kho dữ liệu")
+
+
+PTR = read_ptr()
+KHO = os.path.abspath(PTR["kho"]) if PTR.get("kho") else ""
+KHO_ERR = ""          # khác rỗng = không dùng được kho (ổ bị rút, thư mục mất…) → tool không tự tạo dữ liệu trống
+RESCUE = {}           # thông tin lần tự cứu dữ liệu lúc khởi động (nếu có)
+if KHO and not os.path.isdir(KHO):
+    KHO_ERR = f"Không thấy thư mục kho dữ liệu {KHO} — ổ đĩa bị rút ra / đổi ký tự ổ / thư mục bị đổi tên hoặc xóa."
+DB_PATH = os.path.join(KHO, KHO_DB) if KHO else os.path.join(DATA_DIR, "qlkhoa.db")
+BK_DIR = os.path.join(KHO, "SaoLuu") if KHO else os.path.join(BASE, "backups")
 
 DEFAULT_CFG = {
     "port": 8686,
@@ -59,7 +108,8 @@ DEFAULT_CFG = {
 }
 
 os.makedirs(DATA_DIR, exist_ok=True)
-os.makedirs(BK_DIR, exist_ok=True)
+if not KHO_ERR:
+    os.makedirs(BK_DIR, exist_ok=True)
 WRITE_LOCK = threading.RLock()
 
 
@@ -91,6 +141,12 @@ def save_cfg(cfg):
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump(cfg, f, ensure_ascii=False, indent=2)
     os.replace(tmp, CFG_PATH)
+    if KHO and not KHO_ERR:                     # bản sao cài đặt trong kho → cài lại tool vẫn khôi phục được
+        try:
+            with open(os.path.join(KHO, "cai-dat.json"), "w", encoding="utf-8") as f:
+                json.dump({k: v for k, v in cfg.items() if k != "github_token"}, f, ensure_ascii=False, indent=2)
+        except Exception:
+            pass
 
 
 CFG = load_cfg()
@@ -355,7 +411,9 @@ def save_state(data, base_rev, device, reason=""):
 
 # ---------------------------------------------------------------- Sao lưu
 def bk_root():
-    """Thư mục sao lưu chính: config 'thu_muc_sao_luu' (để trống = <thư mục tool>\\backups)."""
+    """Thư mục sao lưu chính: có kho → <kho>\\SaoLuu ; chưa có kho → config 'thu_muc_sao_luu' hoặc <tool>\\backups."""
+    if KHO:
+        return BK_DIR
     r = (CFG.get("thu_muc_sao_luu") or "").strip()
     return os.path.abspath(r) if r else BK_DIR
 
@@ -454,7 +512,7 @@ def sqlite_copy(dst, keep_audit=False):
         compact_db_file(tmp, keep_audit=keep_audit)
     except Exception as e:
         log("compact: " + repr(e))
-    os.replace(tmp, dst)
+    safe_replace(tmp, dst)
 
 
 def compact_old_backups():
@@ -540,7 +598,7 @@ def prune_folder(folder, cutoff, min_keep):
     for date, _, n in fs[min_keep:]:
         if date < cutoff:
             try:
-                os.remove(os.path.join(folder, n))
+                safe_remove(os.path.join(folder, n))
                 gone += 1
             except Exception:
                 pass
@@ -552,7 +610,7 @@ def prune_folder(folder, cutoff, min_keep):
             g = DATE_RE.search(n)
             if g and g.group(1) < today and n.replace("_dau-ngay", "") in names:
                 try:
-                    os.remove(os.path.join(folder, n))
+                    safe_remove(os.path.join(folder, n))
                     gone += 1
                 except Exception:
                     pass
@@ -606,7 +664,7 @@ def do_backup(force=False):
         mons = sorted((n for n in os.listdir(m) if n.startswith("QLKhoaOto") and n.endswith(".db")), key=lambda n: os.path.getmtime(os.path.join(m, n)))
         for n in mons[: max(0, len(mons) - int(CFG.get("giu_ban_theo_thang", 36)))]:
             try:
-                os.remove(os.path.join(m, n))
+                safe_remove(os.path.join(m, n))
             except Exception:
                 pass
         info = {"t": now_iso(), "rev": rev, "files": [os.path.basename(x) for x in made], "paths": made, "extra": extra, "prune": pr}
@@ -921,6 +979,774 @@ def restart_self():
     subprocess.Popen(args, **kw)
     threading.Timer(0.8, lambda: os._exit(0)).start()
 
+# ================================================================ KHO DỮ LIỆU · KHÓA CHỐNG XÓA · ĐỒNG BỘ MÂY · CỨU HỘ
+import tempfile as _tf
+
+# ---- Mật khẩu xóa (cho mọi thao tác xóa dữ liệu cấp cao). Chỉ lưu dạng băm.
+DEL_PW_SALT = b"QLKhoaOto-xoa-v1"
+
+
+def _pw_hash(pw):
+    return hashlib.pbkdf2_hmac("sha256", str(pw).encode("utf-8"), DEL_PW_SALT, 120_000).hex()
+
+
+DEL_DEFAULT_HASH = "923405ac9a1830c39b3aa73f1e9234b42d551c7167265796be1aa3dd04392148"   # băm PBKDF2 của mật khẩu xóa mặc định (đổi được trong tool)
+PW_FAILS = {"n": 0, "until": 0}
+
+
+def del_pw_ok(pw):
+    if time.time() < PW_FAILS["until"]:
+        raise PermissionError(f"Nhập sai nhiều lần — thử lại sau {int(PW_FAILS['until'] - time.time())} giây")
+    want = CFG.get("mat_khau_xoa_hash") or DEL_DEFAULT_HASH
+    ok = hmac.compare_digest(_pw_hash(pw or ""), want)
+    if ok:
+        PW_FAILS["n"] = 0
+    else:
+        PW_FAILS["n"] += 1
+        if PW_FAILS["n"] >= 5:
+            PW_FAILS.update(n=0, until=time.time() + 60)
+    return ok
+
+
+def need_del_pw(pw):
+    if not del_pw_ok(pw):
+        raise PermissionError("Sai mật khẩu xóa — thao tác bị hủy, không có gì bị xóa.")
+
+
+# ---- KHÓA CHỐNG XÓA (Windows NTFS): thêm quyền "Từ chối xóa" cho Everyone (SID S-1-1-0, không phụ thuộc ngôn ngữ Windows).
+#      Thư mục: cấm xóa/đổi tên chính nó + cấm xóa file con không có quyền xóa riêng. File quan trọng: cấm xóa.
+#      Tool tự gỡ khóa đúng file trước khi chính nó cần thay/xóa (xoay vòng sao lưu), rồi khóa lại.
+EVERYONE = "*S-1-1-0"
+PROT = {"until": 0.0, "err": "", "last": None, "count": 0, "busy": False}
+
+
+def _icacls(args):
+    if os.name != "nt":
+        return 1, ""
+    try:
+        r = subprocess.run(["icacls"] + args, capture_output=True, timeout=30, creationflags=0x08000000)
+        return r.returncode, (r.stdout + r.stderr).decode("utf-8", "replace")
+    except Exception as e:
+        return 1, str(e)
+
+
+def prot_supported():
+    return os.name == "nt"
+
+
+def prot_active():
+    return prot_supported() and CFG.get("khoa_chong_xoa", True) and time.time() >= PROT["until"]
+
+
+def protect(p):
+    if not prot_active() or not p or not os.path.exists(p):
+        return False
+    rc, out = _icacls([p, "/deny", f"{EVERYONE}:(DE,DC)" if os.path.isdir(p) else f"{EVERYONE}:(DE)"])
+    if rc != 0:
+        PROT["err"] = (out.strip().splitlines() or ["icacls lỗi"])[-1][:200]
+    return rc == 0
+
+
+def unprotect(p):
+    if not prot_supported() or not p or not os.path.exists(p):
+        return True
+    rc, _ = _icacls([p, "/remove:d", EVERYONE])
+    return rc == 0
+
+
+def is_protected(p):
+    if not prot_supported() or not os.path.exists(p):
+        return False
+    rc, out = _icacls([p])
+    return rc == 0 and "DENY" in out.upper()
+
+
+def safe_remove(p):
+    """Xóa 1 file của tool (gỡ khóa chống xóa trước nếu có)."""
+    unprotect(p)
+    os.remove(p)
+
+
+def safe_replace(tmp, dst):
+    """Thay file đích bằng file tạm (đổi tên nguyên tử) rồi khóa lại."""
+    if os.path.exists(dst):
+        unprotect(dst)
+    os.replace(tmp, dst)
+    protect(dst)
+
+
+def protected_items():
+    """Danh sách thư mục/file cấp dữ liệu cao cần khóa chống xóa."""
+    items = []
+    if KHO and not KHO_ERR:
+        items += [KHO, DB_PATH, os.path.join(KHO, KHO_MARK)]
+    else:
+        items += [DB_PATH]
+    root = bk_root()
+    if os.path.isdir(root):
+        items.append(root)
+        for sub in ("hang-ngay", "theo-thang", "truoc-khi-khoi-phuc", "excel"):
+            f = os.path.join(root, sub)
+            if os.path.isdir(f):
+                items.append(f)
+                items += [os.path.join(f, n) for n in os.listdir(f) if n.startswith("QLKhoaOto")]
+    cd = cloud_dir()
+    if cd and os.path.isdir(cd):
+        items.append(cd)
+        for dp, _, fns in os.walk(cd):
+            items += [os.path.join(dp, n) for n in fns if n.startswith("QLKhoaOto") and n.endswith(".db")]
+    return [x for x in items if os.path.exists(x)]
+
+
+def protect_all():
+    if not prot_active() or PROT["busy"]:
+        return PROT
+    PROT["busy"] = True
+    try:
+        PROT["err"] = ""
+        n = sum(1 for x in protected_items() if protect(x))
+        PROT.update(count=n, last=now_iso())
+    finally:
+        PROT["busy"] = False
+    return PROT
+
+
+def unprotect_all():
+    for x in protected_items():
+        unprotect(x)
+    PROT["count"] = 0
+
+
+def unlock_for(minutes):
+    """Mở khóa tạm (đã nhập mật khẩu): gỡ khóa toàn bộ, tự khóa lại sau N phút."""
+    PROT["until"] = time.time() + max(1, min(120, int(minutes))) * 60
+    unprotect_all()
+    log(f"Mở khóa chống xóa {minutes} phút")
+
+    def relock():
+        if time.time() >= PROT["until"] - 1:
+            PROT["until"] = 0.0
+            protect_all()
+            log("Tự khóa chống xóa lại")
+    threading.Timer(max(1, PROT["until"] - time.time()) + 1, relock).start()
+
+
+# ---- Ổ đĩa: loại ổ, hệ thống file (dùng ctypes nếu có; bản exe cũ thiếu thì bỏ qua)
+def drive_info(path):
+    info = {"root": "", "type": "?", "fs": "", "free": None, "total": None, "system": False}
+    try:
+        path = os.path.abspath(path)
+        root = os.path.splitdrive(path)[0] + "\\" if os.name == "nt" else "/"
+        info["root"] = root
+        du = shutil.disk_usage(path if os.path.exists(path) else root)
+        info.update(free=du.free, total=du.total)
+        sysd = (os.environ.get("SystemDrive") or "C:").upper()
+        info["system"] = os.name == "nt" and root.upper().startswith(sysd)
+        if os.name == "nt":
+            if path.startswith("\\\\"):
+                info["type"] = "network"
+                return info
+            try:
+                import ctypes
+                t = ctypes.windll.kernel32.GetDriveTypeW(root)
+                info["type"] = {2: "removable", 3: "fixed", 4: "network", 5: "cdrom", 6: "ramdisk"}.get(t, "?")
+                buf = ctypes.create_unicode_buffer(64)
+                if ctypes.windll.kernel32.GetVolumeInformationW(root, None, 0, None, None, None, buf, 64):
+                    info["fs"] = buf.value
+            except Exception:
+                pass
+        else:
+            info["type"] = "fixed"
+    except Exception:
+        pass
+    return info
+
+
+# ---- ĐỒNG BỘ MÂY: thư mục Google Drive / OneDrive / Dropbox trên máy — chép ngay sau mỗi lần lưu
+CLOUD = {"last": None, "rev": None, "err": "", "busy": False, "file": ""}
+_cloud_timer = {"t": None}
+
+
+def cloud_root():
+    return (CFG.get("thu_muc_may") or "").strip()
+
+
+def cloud_dir():
+    r = cloud_root()
+    return os.path.join(r, f"QLKhoaOto_{ma_dv()}") if r else ""
+
+
+def find_cloud_dirs():
+    """Tìm thư mục đồng bộ mây có trên máy."""
+    out, seen = [], set()
+
+    def add(kind, p):
+        if p and os.path.isdir(p) and os.path.normcase(p) not in seen:
+            seen.add(os.path.normcase(p))
+            out.append({"kind": kind, "path": p})
+    home = os.path.expanduser("~")
+    if os.name == "nt":
+        for c in "DEFGHIJKLMNOPQRSTUVWXYZ":
+            for n in ("My Drive", "Drive của tôi", "Mi unidad", "Meine Ablage"):
+                add("Google Drive", f"{c}:\\{n}")
+    for n in ("Google Drive", "Google Drive\\My Drive", "My Drive"):
+        add("Google Drive", os.path.join(home, n))
+    for env in ("OneDrive", "OneDriveConsumer", "OneDriveCommercial"):
+        add("OneDrive", os.environ.get(env, ""))
+    add("OneDrive", os.path.join(home, "OneDrive"))
+    add("Dropbox", os.path.join(home, "Dropbox"))
+    return out
+
+
+def in_cloud_folder(p):
+    p = os.path.normcase(os.path.abspath(p))
+    for c in find_cloud_dirs():
+        if p.startswith(os.path.normcase(c["path"])):
+            return c
+    return None
+
+
+def cloud_sync_now():
+    """Chép bản gọn (chỉ dữ liệu) lên thư mục mây: 1 file 'mới nhất' + 1 file/ngày. Ghi tạm rồi đổi tên → không dở dang."""
+    root = cloud_root()
+    if not root or KHO_ERR or MOVE.get("running"):
+        return CLOUD
+    if CLOUD["busy"]:
+        return CLOUD
+    CLOUD["busy"] = True
+    tmpd = None
+    try:
+        if not os.path.isdir(root):
+            raise OSError(f"Không thấy thư mục mây {root} — Google Drive/OneDrive chưa chạy, chưa đăng nhập hoặc đã đổi ổ")
+        tgt = cloud_dir()
+        day = os.path.join(tgt, "TheoNgay")
+        os.makedirs(day, exist_ok=True)
+        tmpd = _tf.mkdtemp(prefix="qlk_may_")
+        t = os.path.join(tmpd, "x.db")
+        src = connect()
+        out = sqlite3.connect(t)
+        with out:
+            src.backup(out)
+        rev = src.execute("SELECT rev FROM state WHERE id=1").fetchone()["rev"]
+        out.execute("PRAGMA journal_mode=DELETE")
+        out.close()
+        src.close()
+        compact_db_file(t)
+        today = dt.date.today().isoformat()
+        for dst in (os.path.join(tgt, f"QLKhoaOto-{ma_dv()}_MOI-NHAT.db"), os.path.join(day, bk_name(f"{today}.db"))):
+            shutil.copyfile(t, dst + ".tmp")
+            safe_replace(dst + ".tmp", dst)
+        ok, r2, _, _, _ = read_backup_db(os.path.join(tgt, f"QLKhoaOto-{ma_dv()}_MOI-NHAT.db"))
+        if ok != "ok" or r2 != rev:
+            raise OSError("Bản trên mây đọc lại không khớp — sẽ thử lại lần lưu sau")
+        try:
+            with open(os.path.join(tgt, "_DOC_TRUOC.txt"), "w", encoding="utf-8-sig") as f:
+                f.write("BẢN ĐỒNG BỘ MÂY — QUẢN LÝ KHÓA Ô TÔ\r\n"
+                        f"QLKhoaOto-{ma_dv()}_MOI-NHAT.db : dữ liệu mới nhất (tự cập nhật ngay sau mỗi lần lưu)\r\n"
+                        "TheoNgay\\ : mỗi ngày 1 bản.\r\n"
+                        "Cứu hộ: mở tool → 🛡 Dữ liệu → Cứu hộ, hoặc kéo thả file .db vào cửa sổ tool.\r\n")
+        except Exception:
+            pass
+        prune_folder(day, workday_cutoff(max(15, int(CFG.get("giu_ngay_lam_viec", 15)))), 5)
+        CLOUD.update(last=now_iso(), rev=rev, err="", file=tgt)
+    except Exception as e:
+        CLOUD["err"] = str(e)
+        log("cloud_sync: " + repr(e))
+    finally:
+        CLOUD["busy"] = False
+        if tmpd:
+            shutil.rmtree(tmpd, ignore_errors=True)
+    return CLOUD
+
+
+def schedule_cloud(delay=4.0):
+    """Gọi sau mỗi lần lưu: gom các lần lưu liên tiếp, chép lên mây sau ~4 giây."""
+    if not cloud_root():
+        return
+    t = _cloud_timer["t"]
+    if t:
+        t.cancel()
+    _cloud_timer["t"] = threading.Timer(delay, cloud_sync_now)
+    _cloud_timer["t"].daemon = True
+    _cloud_timer["t"].start()
+
+
+# ---- KIỂM TRA THƯ MỤC ĐÍCH (khi chọn / chuyển kho)
+def _same_or_inside(a, b):
+    a, b = os.path.normcase(os.path.abspath(a)), os.path.normcase(os.path.abspath(b))
+    return a == b or a.startswith(b.rstrip("\\/") + os.sep)
+
+
+def kho_need_bytes():
+    n = sum(_fsize(DB_PATH + x) for x in ("", "-wal"))
+    root = bk_root()
+    if os.path.isdir(root):
+        for dp, _, fns in os.walk(root):
+            if os.path.basename(dp) == "ban-cu":
+                continue
+            n += sum(_fsize(os.path.join(dp, f)) for f in fns)
+    return n
+
+
+def kho_check(path):
+    """Trả về {ok, path, errs[], warns[], drive, need}. errs → không cho chuyển; warns → báo nguy hiểm, vẫn cho chọn."""
+    errs, warns = [], []
+    path = os.path.abspath(os.path.expandvars(str(path or "").strip().strip('"')))
+    res = {"path": path, "errs": errs, "warns": warns}
+    if not str(path).strip() or len(path) < 3:
+        errs.append("Chưa chọn thư mục.")
+        return {**res, "ok": False}
+    if os.name == "nt" and not (path[1:3] == ":\\" or path.startswith("\\\\")):
+        errs.append("Đường dẫn phải bắt đầu bằng ổ đĩa, vd D:\\QLKhoaOto_DuLieu.")
+    cur_home = KHO or os.path.dirname(DB_PATH)
+    if KHO and _same_or_inside(path, KHO):
+        errs.append("Đây chính là kho đang dùng (hoặc nằm bên trong nó).")
+    if KHO and _same_or_inside(KHO, path):
+        errs.append("Kho hiện tại nằm bên trong thư mục này — hãy chọn thư mục khác.")
+    if _same_or_inside(path, BASE):
+        errs.append("Không đặt kho trong thư mục chương trình (gỡ/cập nhật tool có thể xóa mất).")
+    low = path.lower()
+    if any(x in low for x in ("\\windows\\", "\\program files", "\\appdata\\local\\temp", "\\$recycle.bin")):
+        errs.append("Thư mục hệ thống/tạm của Windows — không an toàn cho dữ liệu.")
+    if os.path.exists(os.path.join(path, KHO_DB)) and not _same_or_inside(path, cur_home):
+        errs.append("Thư mục này đã có kho dữ liệu khác — dùng nút \"Liên kết kho có sẵn\" thay vì chuyển vào đây.")
+    c = in_cloud_folder(path)
+    if c:
+        errs.append(f"Thư mục nằm trong {c['kind']} ({c['path']}). File dữ liệu đang mở mà bị đồng bộ mây dễ hỏng — hãy chọn thư mục thường trên ổ máy, rồi bật \"Đồng bộ lên mây\" riêng.")
+    d = drive_info(path)
+    res["drive"] = d
+    need = kho_need_bytes()
+    res["need"] = need
+    if d["type"] == "network":
+        errs.append("Ổ mạng: dữ liệu SQLite trên ổ mạng dễ hỏng khi mất mạng — chọn ổ trên máy này.")
+    if d["type"] == "removable":
+        warns.append("USB / ổ rời: rút ra lúc tool đang chạy là tool ngừng và có thể hỏng file. Chỉ nên dùng ổ cố định.")
+    if d["type"] == "cdrom":
+        errs.append("Ổ đĩa CD/DVD — không ghi được.")
+    if d.get("fs") and d["fs"].upper() not in ("NTFS", "REFS"):
+        warns.append(f"Ổ định dạng {d['fs']} — không khóa chống xóa được (chỉ NTFS mới khóa được).")
+    if d["system"] and os.name == "nt":
+        others = [x for x in "DEFGH" if os.path.isdir(f"{x}:\\") and drive_info(f"{x}:\\")["type"] == "fixed"]
+        if others:
+            warns.append(f"Ổ hệ thống {d['root'][:2]}: cài lại / hỏng Windows dễ mất dữ liệu. Nên dùng ổ {others[0]}:.")
+    if d["free"] is not None and d["free"] < need * 2 + 200 * 1048576:
+        errs.append(f"Ổ còn trống {d['free'] // 1048576} MB — không đủ (cần ít nhất {(need * 2) // 1048576 + 200} MB).")
+    if not errs:
+        try:
+            os.makedirs(path, exist_ok=True)
+            t = os.path.join(path, ".qlk_thu_ghi")
+            with open(t, "w") as f:
+                f.write("x")
+            os.remove(t)
+        except Exception as e:
+            errs.append(f"Không ghi được vào thư mục: {e}")
+    return {**res, "ok": not errs}
+
+
+# ---- CHUYỂN KHO: sao chép → kiểm tra khớp → chuyển sang kho mới → khởi động lại → dọn kho cũ
+MOVE = {"running": False, "step": 0, "total": 7, "msg": "", "pct": 0, "err": "", "done": False, "target": "", "log": []}
+MOVE_STEPS = ["Kiểm tra thư mục đích", "Sao chép file dữ liệu", "Sao chép các bản sao lưu", "Kiểm tra khớp từng file",
+              "Ghi nhận kho mới", "Khởi động lại trên kho mới", "Dọn thư mục cũ"]
+
+
+def _mv(step, msg, pct=None):
+    MOVE.update(step=step, msg=msg)
+    if pct is not None:
+        MOVE["pct"] = pct
+    MOVE["log"].append(f"{now_iso()[11:]} {msg}")
+    log("Chuyển kho: " + msg)
+
+
+def _sha(fp):
+    h = hashlib.sha256()
+    with open(fp, "rb") as f:
+        for b in iter(lambda: f.read(1 << 20), b""):
+            h.update(b)
+    return h.hexdigest()
+
+
+def write_marker(home):
+    m = {"app": APP_ID, "ma_don_vi": ma_dv(), "instance": instance_id(), "created": now_iso(), "host": socket.gethostname(),
+         "note": "Kho dữ liệu của tool Quản lý khóa ô tô. ĐỪNG xóa / đổi tên thư mục này."}
+    with open(os.path.join(home, KHO_MARK), "w", encoding="utf-8") as f:
+        json.dump(m, f, ensure_ascii=False, indent=2)
+    with open(os.path.join(home, "_DOC_TRUOC.txt"), "w", encoding="utf-8-sig") as f:
+        f.write("KHO DỮ LIỆU — QUẢN LÝ KHÓA Ô TÔ\r\n\r\n"
+                f"{KHO_DB} : dữ liệu đang dùng (tool tự lưu ngay khi có thay đổi)\r\n"
+                "SaoLuu\\   : bản sao lưu tự động (hằng ngày, theo tháng, trước khi khôi phục, Excel)\r\n"
+                f"{KHO_MARK} : dấu nhận biết kho — tool dùng để tự tìm lại kho\r\n\r\n"
+                "Các file/thư mục quan trọng đã KHÓA CHỐNG XÓA. Muốn xóa / chuyển: dùng tool (🛡 Dữ liệu) và nhập mật khẩu xóa.\r\n"
+                "Cài lại máy / cài lại tool: mở tool → 🛡 Dữ liệu → \"Liên kết kho có sẵn\" → chọn thư mục này.\r\n")
+
+
+def _move_worker(target):
+    old_db, old_bk, old_kho = DB_PATH, bk_root(), KHO
+    made = []
+    try:
+        MOVE.update(running=True, done=False, err="", step=0, pct=0, target=target, log=[])
+        _mv(1, "Kiểm tra thư mục đích…", 2)
+        chk = kho_check(target)
+        if not chk["ok"]:
+            raise OSError(" ".join(chk["errs"]))
+        os.makedirs(target, exist_ok=True)
+        # 2. file dữ liệu — chụp nhất quán bằng SQLite backup (khóa ghi trong lúc chụp)
+        _mv(2, "Sao chép file dữ liệu…", 8)
+        new_db = os.path.join(target, KHO_DB)
+        with WRITE_LOCK:
+            src = connect()
+            src.execute("PRAGMA wal_checkpoint(FULL)")
+            st = src.execute("SELECT rev, json FROM state WHERE id=1").fetchone()
+            want_rev, want_sha = st["rev"], hashlib.sha256(st["json"].encode("utf-8")).hexdigest()
+            out = sqlite3.connect(new_db + ".tmp")
+            with out:
+                src.backup(out)
+            out.execute("PRAGMA journal_mode=DELETE")
+            out.close()
+            src.close()
+            made.append(new_db + ".tmp")
+            con = sqlite3.connect(new_db + ".tmp")
+            ok = con.execute("PRAGMA integrity_check").fetchone()[0]
+            r = con.execute("SELECT rev, json FROM state WHERE id=1").fetchone()
+            con.close()
+            if ok != "ok" or r[0] != want_rev or hashlib.sha256(r[1].encode("utf-8")).hexdigest() != want_sha:
+                raise OSError("Bản chép file dữ liệu không khớp bản gốc — đã dừng, kho cũ giữ nguyên")
+            if os.path.exists(new_db):
+                unprotect(new_db)
+            os.replace(new_db + ".tmp", new_db)
+            made.remove(new_db + ".tmp")
+            made.append(new_db)
+            MOVE["freeze"] = True          # từ đây chặn lưu mới cho tới khi chuyển xong
+        # 3+4. sao lưu: chép từng file + so SHA-256
+        files = []
+        if os.path.isdir(old_bk):
+            for dp, _, fns in os.walk(old_bk):
+                rel = os.path.relpath(dp, old_bk)
+                if rel.split(os.sep)[0] == "ban-cu":
+                    continue
+                files += [(os.path.join(dp, f), os.path.join(target, "SaoLuu", rel, f)) for f in fns if not f.endswith((".tmp", "-journal"))]
+        tot = sum(_fsize(a) for a, _ in files) or 1
+        done = 0
+        for i, (a, b) in enumerate(files):
+            os.makedirs(os.path.dirname(b), exist_ok=True)
+            if os.path.exists(b):
+                unprotect(b)
+            shutil.copy2(a, b)
+            made.append(b)
+            if _fsize(a) != _fsize(b) or _sha(a) != _sha(b):
+                raise OSError(f"File {os.path.basename(a)} chép sang không khớp — đã dừng, kho cũ giữ nguyên")
+            done += _fsize(a)
+            if i % 5 == 0 or i == len(files) - 1:
+                _mv(3, f"Sao chép sao lưu {i + 1}/{len(files)} file ({done // 1048576}/{tot // 1048576} MB)…", 12 + int(70 * done / tot))
+        _mv(4, f"Đã kiểm tra khớp {len(files) + 1} file (SHA-256).", 84)
+        # 5. ghi nhận kho mới (con trỏ) — thời điểm chuyển; kho cũ vẫn còn nguyên
+        _mv(5, "Ghi nhận kho mới…", 88)
+        write_marker(target)
+        made.append(os.path.join(target, KHO_MARK))
+        cleanup = {"db": old_db, "bk": old_bk, "kho": old_kho, "t": now_iso()}
+        write_ptr({"kho": target, "app": APP_ID, "set": now_iso(), "cleanup": cleanup})
+        CFG["thu_muc_sao_luu"] = ""
+        save_cfg(CFG)
+        _mv(6, "Khởi động lại trên kho mới…", 94)
+        MOVE.update(done=True, pct=96)
+        threading.Timer(1.0, restart_self).start()
+    except Exception as e:
+        MOVE.update(err=str(e), running=False, freeze=False)
+        log("Chuyển kho LỖI: " + repr(e))
+        for f in reversed(made):               # chỉ xóa đúng những gì vừa tạo ở thư mục mới
+            try:
+                safe_remove(f)
+            except Exception:
+                pass
+
+
+def start_move(target):
+    if MOVE.get("running"):
+        raise RuntimeError("Đang chuyển kho")
+    target = os.path.abspath(str(target).strip().strip('"'))
+    threading.Thread(target=_move_worker, args=(target,), daemon=True).start()
+
+
+def cleanup_old_kho():
+    """Chạy sau khi đã khởi động thành công trên kho mới: dọn đúng các file của tool ở chỗ cũ."""
+    c = PTR.get("cleanup")
+    if not c or KHO_ERR or not KHO:
+        return
+    removed, kept = 0, []
+    try:
+        old_db, old_bk = c.get("db"), c.get("bk")
+        if old_db and not _same_or_inside(old_db, KHO):
+            for x in ("", "-wal", "-shm"):
+                if os.path.exists(old_db + x):
+                    safe_remove(old_db + x)
+                    removed += 1
+        if old_bk and os.path.isdir(old_bk) and not _same_or_inside(old_bk, KHO):
+            unprotect(old_bk)
+            for dp, dns, fns in os.walk(old_bk, topdown=False):
+                unprotect(dp)
+                for f in fns:
+                    fp = os.path.join(dp, f)
+                    if f.startswith("QLKhoaOto") or f in ("_THONG_TIN_SAO_LUU.txt",) or os.path.basename(dp) == "ban-cu" or "ban-cu" in dp:
+                        try:
+                            safe_remove(fp)
+                            removed += 1
+                        except Exception:
+                            kept.append(fp)
+                    else:
+                        kept.append(fp)
+                try:
+                    os.rmdir(dp)
+                except OSError:
+                    pass
+        ok_kho = c.get("kho")
+        if ok_kho and os.path.isdir(ok_kho) and not _same_or_inside(ok_kho, KHO):
+            unprotect(ok_kho)
+            for f in (KHO_MARK, "_DOC_TRUOC.txt", "cai-dat.json"):
+                if os.path.exists(os.path.join(ok_kho, f)):
+                    try:
+                        safe_remove(os.path.join(ok_kho, f))
+                        removed += 1
+                    except Exception:
+                        pass
+            try:
+                os.rmdir(ok_kho)
+            except OSError:
+                pass
+        PTR.pop("cleanup", None)
+        PTR["cleaned"] = {"t": now_iso(), "removed": removed, "kept": kept[:20], "from": c.get("kho") or os.path.dirname(c.get("db") or "")}
+        write_ptr(PTR)
+        log(f"Dọn kho cũ: xóa {removed} file của tool, giữ lại {len(kept)} file khác")
+    except Exception as e:
+        log("cleanup_old_kho: " + repr(e))
+
+
+def link_kho(path):
+    path = os.path.abspath(str(path).strip().strip('"'))
+    db = os.path.join(path, KHO_DB)
+    if not os.path.isfile(db):
+        raise ValueError(f"Thư mục này không có file {KHO_DB} — không phải kho dữ liệu của tool.")
+    ok, rev, saved, data, iid = read_backup_db(db)
+    if ok != "ok" or not data:
+        raise ValueError("File dữ liệu trong kho bị lỗi — dùng Cứu hộ để khôi phục từ bản sao lưu.")
+    write_ptr({"kho": path, "app": APP_ID, "set": now_iso()})
+    CFG["thu_muc_sao_luu"] = ""
+    save_cfg(CFG)
+    log(f"Liên kết kho {path} (rev {rev})")
+    return {"rev": rev, "savedAt": saved, "nk": len(data.get("khoa") or []), "nh": len(data.get("hv") or [])}
+
+
+def find_kho_dirs(budget=10.0):
+    """Tìm các kho dữ liệu có trên máy (theo file dấu _KHO_QLKhoaOto.json)."""
+    t0, out = time.time(), []
+    for root in _scan_roots():
+        base_depth = root.rstrip("\\/").count(os.sep)
+        for dp, dns, fns in os.walk(root):
+            if time.time() - t0 > budget:
+                break
+            depth = dp.rstrip("\\/").count(os.sep) - base_depth
+            dns[:] = [d for d in dns if d.lower() not in _SKIP_DIRS and not d.startswith((".", "$")) and depth < 5]
+            if KHO_MARK in fns and KHO_DB in fns:
+                try:
+                    ok, rev, saved, data, iid = read_backup_db(os.path.join(dp, KHO_DB))
+                    out.append({"path": dp, "ok": ok == "ok", "savedAt": saved, "rev": rev, "nk": len((data or {}).get("khoa") or []),
+                                "nh": len((data or {}).get("hv") or []), "current": bool(KHO) and _same_or_inside(dp, KHO) and _same_or_inside(KHO, dp)})
+                except Exception:
+                    out.append({"path": dp, "ok": False})
+    return out
+
+
+# ---- CỨU HỘ: khởi động thấy file dữ liệu mất/hỏng → tự lấy bản tốt mới nhất (sao lưu trong kho / bản mây)
+def _db_good(fp, need_data=True):
+    """(dùng được?, rev, lưu lúc). need_data=False: chỉ cần file đọc được (kể cả dữ liệu trống của bản cài mới)."""
+    try:
+        con = sqlite3.connect(f"file:{urllib.parse.quote(fp)}?mode=ro", uri=True, timeout=10)
+        ok = con.execute("PRAGMA quick_check").fetchone()[0]
+        r = con.execute("SELECT rev, saved_at, json FROM state WHERE id=1").fetchone()
+        con.close()
+        if ok != "ok" or r is None:
+            return False, 0, ""
+        if need_data:
+            return bool(r[2]) and json.loads(r[2]).get("app") == APP_ID, r[0], r[1]
+        return True, r[0], r[1]
+    except Exception:
+        return False, 0, ""
+
+
+def rescue_candidates():
+    """Mọi bản có thể cứu: sao lưu trong kho, bản mây, thư mục phụ — mới nhất trước."""
+    cands = []
+    root = bk_root()
+    for sub in ("hang-ngay", "truoc-khi-khoi-phuc", "theo-thang"):
+        f = os.path.join(root, sub)
+        if os.path.isdir(f):
+            cands += [(os.path.join(f, n), sub) for n in os.listdir(f) if n.startswith("QLKhoaOto") and n.endswith(".db")]
+    cd = cloud_dir()
+    if cd and os.path.isdir(cd):
+        for dp, _, fns in os.walk(cd):
+            cands += [(os.path.join(dp, n), "may") for n in fns if n.startswith("QLKhoaOto") and n.endswith(".db")]
+    for r in CFG.get("thu_muc_sao_luu_phu") or []:
+        t = extra_target(r) if r else ""
+        if t and os.path.isdir(t):
+            for dp, _, fns in os.walk(t):
+                cands += [(os.path.join(dp, n), "phu") for n in fns if n.startswith("QLKhoaOto") and n.endswith(".db")]
+    cands.sort(key=lambda x: os.path.getmtime(x[0]), reverse=True)
+    return cands
+
+
+def startup_rescue():
+    """Gọi trước init_db. Không bao giờ tạo dữ liệu trống đè lên khi còn bản để cứu."""
+    global KHO_ERR
+    if KHO_ERR:
+        return
+    exists = os.path.exists(DB_PATH)
+    if exists and _db_good(DB_PATH, need_data=False)[0]:
+        return
+    if not exists and not KHO and not rescue_candidates():
+        return                                  # cài mới hoàn toàn: tạo dữ liệu trống bình thường
+    reason = "không thấy file dữ liệu" if not exists else "file dữ liệu bị hỏng / không đọc được"
+    for fp, kind in rescue_candidates()[:40]:
+        ok, rev, saved = _db_good(fp)
+        if not ok:
+            continue
+        try:
+            if exists:
+                bad = DB_PATH.replace(".db", f"_HONG_{dt.datetime.now().strftime('%Y%m%d_%H%M%S')}.db")
+                unprotect(DB_PATH)
+                os.replace(DB_PATH, bad)
+            for x in ("-wal", "-shm"):
+                if os.path.exists(DB_PATH + x):
+                    try:
+                        os.replace(DB_PATH + x, DB_PATH + x + ".hong")
+                    except Exception:
+                        pass
+            shutil.copy2(fp, DB_PATH + ".tmp")
+            os.replace(DB_PATH + ".tmp", DB_PATH)
+            RESCUE.update(t=now_iso(), reason=reason, src=fp, kind=kind, rev=rev, savedAt=saved, bad=bad if exists else "")
+            log(f"TỰ CỨU DỮ LIỆU: {reason} → lấy {fp} (lưu lúc {saved})")
+            return
+        except Exception as e:
+            log("startup_rescue: " + repr(e))
+    if KHO:
+        KHO_ERR = f"Kho {KHO}: {reason} và không tìm thấy bản sao lưu nào còn tốt để tự cứu. Dùng Cứu hộ → Tìm dữ liệu trên máy."
+
+
+def recover_into(path, src):
+    """Đường lui cuối: tạo kho mới tại <path> từ 1 bản sao lưu còn tốt (khi kho cũ mất hẳn)."""
+    path = os.path.abspath(str(path).strip().strip('"'))
+    src = os.path.abspath(str(src).strip().strip('"'))
+    ok, rev, saved = _db_good(src)
+    if not ok:
+        raise ValueError("Bản sao lưu đã chọn không đọc được — chọn bản khác.")
+    if os.path.exists(os.path.join(path, KHO_DB)):
+        raise ValueError("Thư mục đã có kho dữ liệu — dùng Liên kết kho có sẵn.")
+    if in_cloud_folder(path):
+        raise ValueError("Không đặt kho trong thư mục đồng bộ mây.")
+    os.makedirs(os.path.join(path, "SaoLuu"), exist_ok=True)
+    shutil.copy2(src, os.path.join(path, KHO_DB + ".tmp"))
+    os.replace(os.path.join(path, KHO_DB + ".tmp"), os.path.join(path, KHO_DB))
+    write_marker_basic(path)
+    write_ptr({"kho": path, "app": APP_ID, "set": now_iso(), "recoveredFrom": src})
+    log(f"CỨU HỘ: tạo kho {path} từ {src} (rev {rev}, {saved})")
+    return {"rev": rev, "savedAt": saved}
+
+
+def write_marker_basic(home):
+    with open(os.path.join(home, KHO_MARK), "w", encoding="utf-8") as f:
+        json.dump({"app": APP_ID, "ma_don_vi": ma_dv(), "created": now_iso(), "host": socket.gethostname()}, f, ensure_ascii=False, indent=2)
+
+
+def pick_folder(title, start=""):
+    """Hộp thoại chọn thư mục của Windows (PowerShell, không cần thư viện thêm). Trả '' nếu bấm Hủy."""
+    if os.name != "nt":
+        return ""
+    t = title.replace("'", "''")
+    st = (start or "").replace("'", "''")
+    ps = ("[Console]::OutputEncoding=[Text.Encoding]::UTF8;Add-Type -AssemblyName System.Windows.Forms;"
+          "$o=New-Object System.Windows.Forms.Form -Property @{TopMost=$true;ShowInTaskbar=$false;WindowState='Minimized'};"
+          f"$f=New-Object System.Windows.Forms.FolderBrowserDialog;$f.Description='{t}';$f.ShowNewFolderButton=$true;"
+          + (f"if(Test-Path '{st}'){{$f.SelectedPath='{st}'}};" if st else "")
+          + "if($f.ShowDialog($o) -eq 'OK'){Write-Output $f.SelectedPath}")
+    try:
+        r = subprocess.run(["powershell", "-NoProfile", "-STA", "-ExecutionPolicy", "Bypass", "-Command", ps], capture_output=True, timeout=600,
+                           creationflags=0x08000000)
+        return r.stdout.decode("utf-8", "replace").strip().splitlines()[-1].strip() if r.stdout.strip() else ""
+    except Exception as e:
+        log("pick_folder: " + repr(e))
+        return ""
+
+
+# ---- TRẠNG THÁI + CẢNH BÁO (hiện trên tiêu đề và trang 🛡 Dữ liệu)
+def kho_status():
+    st = {"linked": bool(KHO) and not KHO_ERR, "kho": KHO, "err": KHO_ERR, "db": DB_PATH, "bk": bk_root(), "base": BASE,
+          "rescue": RESCUE, "cleaned": PTR.get("cleaned"), "move": {k: v for k, v in MOVE.items()},
+          "cloud": {"root": cloud_root(), "dir": cloud_dir(), **CLOUD}, "found": [],
+          "prot": {"supported": prot_supported(), "on": bool(CFG.get("khoa_chong_xoa", True)), "until": PROT["until"], "count": PROT["count"],
+                   "err": PROT["err"], "last": PROT["last"]}}
+    alerts = []
+
+    def A(level, title, why, fix="", act=""):
+        alerts.append({"level": level, "title": title, "why": why, "fix": fix, "act": act})
+    if KHO_ERR:
+        A("danger", "Mất kết nối kho dữ liệu", KHO_ERR, "Cắm lại ổ đĩa rồi bấm F5, hoặc Liên kết lại kho / Cứu hộ từ bản sao lưu.", "link")
+    elif not KHO:
+        A("danger", "Chưa chọn kho dữ liệu", f"Dữ liệu đang nằm trong thư mục chương trình ({os.path.dirname(DB_PATH)}). Gỡ / cài lại tool hoặc cài lại Windows có thể làm mất dữ liệu.",
+          "Chọn 1 thư mục trên ổ D: (hoặc ổ khác) làm kho dữ liệu.", "choose")
+    if RESCUE:
+        A("danger", "Đã tự cứu dữ liệu lúc khởi động", f"Lý do: {RESCUE.get('reason')}. Tool đã lấy bản {os.path.basename(RESCUE.get('src', ''))} (lưu lúc {RESCUE.get('savedAt', '')}). Các thay đổi sau thời điểm đó cần kiểm tra lại.",
+          "Kiểm tra số khóa / học viên. Cần bản khác thì vào Cứu hộ.")
+    d = drive_info(KHO or DB_PATH) if not KHO_ERR else {}
+    st["drive"] = d
+    if KHO and not KHO_ERR:
+        if d.get("type") == "removable":
+            A("warn", "Kho đang ở USB / ổ rời", "Rút ổ ra khi tool đang chạy là tool ngừng và file dữ liệu có thể hỏng.", "Chuyển kho sang ổ cố định (D:, E:).", "move")
+        if d.get("type") == "network":
+            A("danger", "Kho đang ở ổ mạng", "SQLite trên ổ mạng dễ hỏng khi mạng chập chờn.", "Chuyển kho về ổ của máy này.", "move")
+        if d.get("system"):
+            A("warn", f"Kho nằm trên ổ hệ thống {d.get('root', '')[:2]}", "Cài lại hoặc hỏng Windows dễ làm mất dữ liệu trên ổ này.", "Chuyển kho sang ổ D: (nếu máy có).", "move")
+        c = in_cloud_folder(KHO)
+        if c:
+            A("danger", f"Kho nằm trong thư mục {c['kind']}", "File dữ liệu đang mở mà bị đồng bộ mây liên tục dễ hỏng / xung đột.", "Chuyển kho ra thư mục thường, rồi bật Đồng bộ lên mây.", "move")
+    if d.get("free") is not None:
+        if d["free"] < 1 << 30:
+            A("danger", "Ổ đĩa sắp đầy", f"Chỉ còn {d['free'] // 1048576} MB — sao lưu và lưu dữ liệu có thể thất bại.", "Dọn ổ đĩa hoặc chuyển kho sang ổ khác.", "move")
+        elif d["free"] < 3 << 30:
+            A("warn", "Ổ đĩa còn ít chỗ", f"Còn {d['free'] // 1048576} MB.", "Dọn bớt file trên ổ.")
+    if not cloud_root():
+        A("warn", "Chưa đồng bộ lên mây", "Dữ liệu chỉ nằm trên 1 máy: hỏng ổ cứng, mất máy, virus mã hóa là mất hết.", "Bật Đồng bộ lên mây (Google Drive / OneDrive trên máy).", "cloud")
+    elif CLOUD["err"]:
+        A("danger", "Đồng bộ mây đang lỗi", CLOUD["err"], "Kiểm tra Google Drive/OneDrive đang chạy, đã đăng nhập; rồi bấm Đồng bộ ngay.", "cloud")
+    if prot_supported() and not CFG.get("khoa_chong_xoa", True):
+        A("warn", "Khóa chống xóa đang tắt", "File dữ liệu và sao lưu có thể bị xóa nhầm trong Windows Explorer.", "Bật lại Khóa chống xóa.", "prot")
+    elif prot_supported() and PROT["until"] > time.time():
+        A("warn", "Đang mở khóa chống xóa tạm thời", f"Tự khóa lại lúc {dt.datetime.fromtimestamp(PROT['until']).strftime('%H:%M')}.", "Khóa lại ngay khi xong việc.", "prot")
+    elif prot_supported() and PROT["err"]:
+        A("warn", "Không khóa chống xóa được một số mục", PROT["err"], "Ổ FAT32/exFAT hoặc ổ mây không hỗ trợ khóa — chỉ ổ NTFS mới khóa được.")
+    try:
+        if not KHO_ERR:
+            con = connect()
+            lv = meta_get(con, "last_verify", None)
+            lb = meta_get(con, "last_backup", None)
+            con.close()
+            if lv and lv.get("ok") is False:
+                A("danger", "Bản sao lưu gần nhất không khôi phục được", lv.get("msg", ""), "Bấm Sao lưu ngay rồi Kiểm tra khôi phục.")
+            st["lastBackup"] = lb.get("t") if lb else None
+    except Exception:
+        pass
+    low = BASE.lower()
+    if "\\temp\\" in low or ".zip" in low or "\\appdata\\local\\temp" in low:
+        A("danger", "Tool đang chạy từ thư mục tạm / file nén", f"{BASE} — Windows có thể tự xóa thư mục này.", "Cài bằng bộ cài hoặc giải nén ra thư mục cố định.")
+    if MOVE.get("err"):
+        A("danger", "Chuyển kho thất bại", MOVE["err"] + " — kho cũ vẫn giữ nguyên, không mất dữ liệu.", "Sửa lỗi rồi thử lại.", "move")
+    sug = os.path.join(os.path.expanduser("~"), "Documents", "QLKhoaOto_DuLieu")
+    if os.name == "nt":
+        for c in "DEFG":
+            if os.path.isdir(f"{c}:\\") and drive_info(f"{c}:\\").get("type") == "fixed":
+                sug = f"{c}:\\QLKhoaOto_DuLieu"
+                break
+    st["suggest"] = sug
+    st["alerts"] = alerts
+    st["level"] = "danger" if any(a["level"] == "danger" for a in alerts) else "warn" if alerts else "ok"
+    return st
+
 
 # ---------------------------------------------------------------- BỘ NHỚ (dung lượng tool dùng)
 def _dir_size(path, pred=None):
@@ -1014,7 +1840,7 @@ def storage_clean(what, opt=None):
         keepm = max(1, int(CFG.get("giu_ban_theo_thang", 12)))
         for n in mons[:-keepm]:
             try:
-                os.remove(os.path.join(m, n))
+                safe_remove(os.path.join(m, n))
             except OSError:
                 pass
         c = compact_old_backups()
@@ -1125,7 +1951,14 @@ def auto_update_loop():
 def backup_loop():
     while True:
         try:
+            if MOVE.get("running"):
+                time.sleep(30)
+                continue
             do_backup()
+            if cloud_root():
+                rev, _, _ = read_state()
+                if CLOUD.get("rev") != rev or CLOUD.get("err"):
+                    cloud_sync_now()
             con = connect()
             lv = meta_get(con, "last_verify", None)
             con.close()
@@ -1148,20 +1981,28 @@ def pin_hash(pin, salt=None):
     return {"salt": salt, "h": h}
 
 
-def pin_ok(pin):
+def _pin_rec():
+    """PIN lưu trong file dữ liệu; có bản đệm trong config để vẫn đăng nhập được khi kho tạm mất kết nối."""
+    if KHO_ERR:
+        return CFG.get("pin_cache")
     con = connect()
     ph = meta_get(con, "pin", None)
     con.close()
+    if (ph or None) != (CFG.get("pin_cache") or None):
+        CFG["pin_cache"] = ph
+        save_cfg(CFG)
+    return ph
+
+
+def pin_ok(pin):
+    ph = _pin_rec()
     if not ph:
         return True
     return hmac.compare_digest(pin_hash(pin, ph["salt"])["h"], ph["h"])
 
 
 def need_pin():
-    con = connect()
-    ph = meta_get(con, "pin", None)
-    con.close()
-    return bool(ph)
+    return bool(_pin_rec())
 
 
 # ---------------------------------------------------------------- HTTP
@@ -1221,7 +2062,8 @@ def firewall_open(port):
     return {"ok": bool(st), "err": "" if st else "Chưa thấy luật tường lửa — thử lại và bấm Yes ở hộp thoại."}
 
 
-RO_ALLOWED = ("/api/restore/preview", "/api/backup/info")   # POST chỉ-đọc mà máy "chỉ xem" vẫn được gọi
+RO_ALLOWED = ("/api/restore/preview", "/api/backup/info", "/api/pw/check")
+KHO_OK_PREFIX = ("/api/kho", "/api/pick-folder", "/api/open", "/api/lan", "/api/import", "/api/restart", "/api/pw", "/api/update")   # POST chỉ-đọc mà máy "chỉ xem" vẫn được gọi
 
 
 class H(BaseHTTPRequestHandler):
@@ -1260,7 +2102,9 @@ class H(BaseHTTPRequestHandler):
         host = (self.headers.get("Host") or "").split(":")[0]
         if host in ("127.0.0.1", "localhost"):
             return True
-        return bool(CFG.get("cho_phep_mang_noi_bo")) and (host in local_ips() or host.startswith("192.168.") or host.startswith("10.") or host.startswith("172."))
+        hn = socket.gethostname().lower()
+        return bool(CFG.get("cho_phep_mang_noi_bo")) and (host in local_ips() or host.startswith("192.168.") or host.startswith("10.") or host.startswith("172.")
+                                                         or host.lower() in (hn, hn + ".local", hn + ".lan", hn + ".home"))
 
     def _token(self):
         ck = self.headers.get("Cookie") or ""
@@ -1313,7 +2157,7 @@ class H(BaseHTTPRequestHandler):
                 return self._send(403, {"err": "thiếu header"})
             if path == "/api/ping":
                 return self._send(200, {"ok": True, "app": APP_ID, "version": VERSION, "needPin": need_pin(), "authed": self._authed(),
-                                        "readonly": self._readonly(),
+                                        "readonly": self._readonly(), "khoErr": KHO_ERR, "linked": bool(KHO) and not KHO_ERR, "local": self._is_local(),
                                         "lan": bool(CFG.get("cho_phep_mang_noi_bo")), "ips": local_ips(), "port": CFG["port"],
                                         "idleMin": CFG.get("khoa_man_hinh_sau_phut", 30)})
             if path == "/api/login" and method == "POST":
@@ -1337,7 +2181,11 @@ class H(BaseHTTPRequestHandler):
                 return self._send(401, {"err": "Cần nhập mã PIN"})
             if method == "POST" and self._readonly() and path not in RO_ALLOWED:
                 return self._send(403, {"err": "Máy này chỉ được xem — không sửa, xóa được. Muốn sửa hãy làm trên máy chủ.", "readonly": True})
+            if KHO_ERR and not path.startswith(KHO_OK_PREFIX):
+                return self._send(503, {"err": "Chưa kết nối được kho dữ liệu: " + KHO_ERR, "khoErr": True})
             return self._api(method, path, q)
+        except PermissionError as e:
+            return self._send(403, {"err": str(e)})
         except Exception as e:
             log("ERR " + self.path + " " + traceback.format_exc())
             try:
@@ -1346,9 +2194,118 @@ class H(BaseHTTPRequestHandler):
                 pass
 
     def _api(self, method, path, q):
+        r = self._api_kho(method, path, q)
+        if r is not False:
+            return r
+        return self._api_main(method, path, q)
+
+    def _local_only(self):
+        if not self._is_local():
+            raise PermissionError("Chỉ làm được trên máy chủ (máy chạy tool)")
+
+    def _api_kho(self, method, path, q):
+        """Kho dữ liệu, khóa chống xóa, đồng bộ mây, chuyển kho, cứu hộ, mật khẩu xóa."""
+        if not (path.startswith("/api/kho") or path.startswith("/api/pw") or path == "/api/pick-folder"):
+            return False
+        b = self._json() if method == "POST" else {}
+        if path == "/api/kho/status":
+            return self._send(200, kho_status())
+        if path == "/api/pw/check" and method == "POST":
+            need_del_pw(b.get("pw"))
+            return self._send(200, {"ok": True})
+        self._local_only()
+        if path == "/api/pw/change" and method == "POST":
+            need_del_pw(b.get("old"))
+            new = str(b.get("new") or "")
+            if len(new) < 4:
+                raise ValueError("Mật khẩu mới tối thiểu 4 ký tự")
+            CFG["mat_khau_xoa_hash"] = _pw_hash(new)
+            save_cfg(CFG)
+            log("Đổi mật khẩu xóa")
+            return self._send(200, {"ok": True})
+        if path == "/api/pick-folder" and method == "POST":
+            return self._send(200, {"path": pick_folder(str(b.get("title") or "Chọn thư mục"), str(b.get("start") or ""))})
+        if path == "/api/kho/check" and method == "POST":
+            return self._send(200, kho_check(b.get("path")))
+        if path == "/api/kho/move" and method == "POST":
+            if KHO:                             # đã có kho: chuyển kho = sẽ dọn kho cũ → cần mật khẩu xóa
+                need_del_pw(b.get("pw"))
+            chk = kho_check(b.get("path"))
+            if not chk["ok"]:
+                return self._send(400, {"err": " ".join(chk["errs"]), "check": chk})
+            start_move(chk["path"])
+            return self._send(200, {"ok": True})
+        if path == "/api/kho/move":
+            return self._send(200, MOVE)
+        if path == "/api/kho/link" and method == "POST":
+            r = link_kho(b.get("path"))
+            threading.Timer(0.8, restart_self).start()
+            return self._send(200, {"ok": True, **r})
+        if path == "/api/kho/recover" and method == "POST":
+            r = recover_into(b.get("path"), b.get("src"))
+            threading.Timer(0.8, restart_self).start()
+            return self._send(200, {"ok": True, **r})
+        if path == "/api/kho/scan":
+            return self._send(200, {"found": find_kho_dirs()})
+        if path == "/api/kho/cloud/detect":
+            return self._send(200, {"dirs": find_cloud_dirs()})
+        if path == "/api/kho/cloud" and method == "POST":
+            root = str(b.get("path") or "").strip().strip('"')
+            if root:
+                if not os.path.isdir(root):
+                    raise ValueError(f"Không thấy thư mục {root}")
+                if KHO and _same_or_inside(root, KHO):
+                    raise ValueError("Thư mục mây không được nằm trong kho dữ liệu")
+            elif cloud_root():
+                need_del_pw(b.get("pw"))         # tắt đồng bộ mây = bỏ 1 lớp bảo vệ
+            CFG["thu_muc_may"] = root
+            CLOUD.update(err="", last=None, rev=None)
+            save_cfg(CFG)
+            log("Đồng bộ mây: " + (root or "TẮT"))
+            r = cloud_sync_now() if root else CLOUD
+            return self._send(200, {"ok": not r.get("err"), "cloud": r})
+        if path == "/api/kho/cloud/sync" and method == "POST":
+            return self._send(200, {"cloud": cloud_sync_now()})
+        if path == "/api/kho/protect" and method == "POST":
+            on = bool(b.get("on"))
+            if not on:
+                need_del_pw(b.get("pw"))
+            CFG["khoa_chong_xoa"] = on
+            save_cfg(CFG)
+            if on:
+                PROT["until"] = 0.0
+                protect_all()
+            else:
+                unprotect_all()
+            log("Khóa chống xóa: " + ("BẬT" if on else "TẮT"))
+            return self._send(200, {"ok": True, "prot": PROT})
+        if path == "/api/kho/unlock" and method == "POST":
+            need_del_pw(b.get("pw"))
+            if b.get("relock"):
+                PROT["until"] = 0.0
+                protect_all()
+            else:
+                unlock_for(int(b.get("minutes") or 15))
+            return self._send(200, {"ok": True})
+        if path == "/api/kho/rescue":
+            out = []
+            for fp, kind in rescue_candidates()[:30]:
+                ok, rev, saved = _db_good(fp)
+                if ok:
+                    _, _, _, data, _ = read_backup_db(fp)
+                    out.append({"path": fp, "kind": kind, "name": os.path.basename(fp), "rev": rev, "savedAt": saved,
+                                "nk": len(data.get("khoa") or []), "nh": len(data.get("hv") or [])})
+                if len(out) >= 12:
+                    break
+            return self._send(200, {"points": out})
+        return self._send(404, {"err": "không có API này"})
+
+    def _api_main(self, method, path, q):
         if path == "/api/state" and method == "GET":
             rev, saved, data = read_state()
             return self._send(200, {"rev": rev, "savedAt": saved, "data": data})
+        if path in ("/api/state", "/api/restore") and method == "POST" and MOVE.get("freeze"):
+            return self._send(423, {"err": "Đang chuyển kho dữ liệu — thay đổi sẽ tự lưu lại sau ít giây"})
         if path == "/api/state" and method == "POST":
             LAST_WRITE["t"] = time.time()
             body = self._json()
@@ -1359,6 +2316,7 @@ class H(BaseHTTPRequestHandler):
                 rev, saved, merged = save_state(data, int(body.get("baseRev", -1)), self._device(), str(body.get("reason", ""))[:200])
             except BaseMissing as e:
                 return self._send(409, {"err": "base_missing", "rev": e.args[0]})
+            schedule_cloud()
             return self._send(200, {"rev": rev, "savedAt": saved, "merged": merged is not None, "data": merged})
         if path == "/api/rev":
             rev, saved, _ = read_state()
@@ -1459,6 +2417,7 @@ class H(BaseHTTPRequestHandler):
             if self.client_address[0] not in ("127.0.0.1", "::1"):
                 return self._send(403, {"err": "Chỉ dọn bộ nhớ được trên chính máy chạy tool"})
             b = self._json()
+            need_del_pw(b.get("pw"))
             try:
                 return self._send(200, storage_clean(str(b.get("what", "")), b))
             except Exception as e:
@@ -1475,6 +2434,18 @@ class H(BaseHTTPRequestHandler):
             return self._send(200, {"on": bool(CFG.get("cho_phep_mang_noi_bo")), "listening": BIND["host"] == "0.0.0.0", "port": port,
                                     "ips": local_ips(), "host": socket.gethostname(), "pin": need_pin(), "fw": firewall_state(port), "ro": bool(CFG.get("may_khac_chi_xem", True)),
                                     "local": self.client_address[0] in ("127.0.0.1", "::1"), "you": self.client_address[0], "os": os.name})
+        if path == "/api/lan/selftest":
+            port = BIND["port"] or CFG.get("port", 8686)
+            res = []
+            for h in local_ips() + [socket.gethostname()]:
+                u = f"http://{h}:{port}/api/ping"
+                try:
+                    with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(u, timeout=4) as rr:
+                        ok = json.loads(rr.read().decode("utf-8")).get("app") == APP_ID
+                    res.append({"url": u, "ok": ok, "err": "" if ok else "không phải tool"})
+                except Exception as e:
+                    res.append({"url": u, "ok": False, "err": "chưa mở cổng mạng (cần bật & khởi động lại)" if BIND["host"] != "0.0.0.0" else str(e)[:120]})
+            return self._send(200, {"results": res, "fw": firewall_state(port)})
         if path == "/api/lan/firewall" and method == "POST":
             if self.client_address[0] not in ("127.0.0.1", "::1"):
                 return self._send(403, {"err": "Chỉ mở tường lửa được trên chính máy chạy tool"})
@@ -1529,6 +2500,7 @@ class H(BaseHTTPRequestHandler):
             pre = pre_restore_backup()
             rev, _, _ = read_state()
             rev, saved, _ = save_state(data, rev, self._device(), "KHÔI PHỤC: " + str(b.get("label", ""))[:150])
+            schedule_cloud(1.0)
             return self._send(200, {"rev": rev, "savedAt": saved, "pre": os.path.basename(pre)})
         if path == "/api/config" and method == "GET":
             return self._send(200, {**CFG, "github_token": "***" if CFG.get("github_token") else "", "_ips": local_ips(), "_needPin": need_pin(), "_paths": all_paths()})
@@ -1620,7 +2592,9 @@ def main():
         sys.stdout.reconfigure(encoding='utf-8', errors='replace')
     except Exception:
         pass
-    init_db()
+    startup_rescue()
+    if not KHO_ERR:
+        init_db()
     port = int(CFG.get("port", 8686))
     bind = "0.0.0.0" if CFG.get("cho_phep_mang_noi_bo") else "127.0.0.1"
     url = f"http://127.0.0.1:{port}/"
@@ -1651,9 +2625,26 @@ def main():
             return
     srv.daemon_threads = True
     BIND.update(host=bind, port=port)
-    threading.Thread(target=backup_loop, daemon=True).start()
     threading.Thread(target=auto_update_loop, daemon=True).start()
-    threading.Thread(target=lambda: (time.sleep(20), compact_old_backups(), prune_backups()), daemon=True).start()
+    if not KHO_ERR:
+        threading.Thread(target=backup_loop, daemon=True).start()
+
+        def after_start():
+            time.sleep(4)
+            for fn in (cleanup_old_kho, lambda: KHO and write_marker(KHO) if not os.path.exists(os.path.join(KHO, KHO_MARK)) else None,
+                       protect_all, cloud_sync_now):
+                try:
+                    fn()
+                except Exception as e:
+                    log("after_start: " + repr(e))
+            time.sleep(16)
+            try:
+                compact_old_backups()
+                prune_backups()
+                protect_all()
+            except Exception as e:
+                log("after_start2: " + repr(e))
+        threading.Thread(target=after_start, daemon=True).start()
     log(f"Khởi động v{VERSION} tại {bind}:{port}")
     print("=" * 60)
     print(f" QUẢN LÝ KHÓA Ô TÔ CSHN  v{VERSION}")
@@ -1661,8 +2652,13 @@ def main():
     if CFG.get("cho_phep_mang_noi_bo"):
         for ip in local_ips():
             print(f" Máy khác trong mạng: http://{ip}:{port}/")
-    print(f" Dữ liệu : {DB_PATH}")
-    print(f" Sao lưu : {bk_root()}   (mã đơn vị {ma_dv()}, ID {instance_id()})")
+    if KHO_ERR:
+        print(" !!! " + KHO_ERR)
+        print(" !!! Mở trình duyệt để Liên kết lại kho / Cứu hộ.")
+    else:
+        print(f" Kho dữ liệu: {KHO or '(chưa chọn — đang ở thư mục chương trình)'}")
+        print(f" File dữ liệu: {DB_PATH}")
+        print(f" Sao lưu : {bk_root()}   (mã đơn vị {ma_dv()}, ID {instance_id()})")
     print(" ĐỪNG TẮT CỬA SỔ NÀY khi đang dùng tool (thu nhỏ được).")
     print("=" * 60)
     if CFG.get("tu_mo_trinh_duyet", True) and "--no-browser" not in sys.argv:
@@ -1673,7 +2669,8 @@ def main():
         pass
     finally:
         try:
-            do_backup()
+            if not KHO_ERR:
+                do_backup()
         except Exception:
             pass
 
