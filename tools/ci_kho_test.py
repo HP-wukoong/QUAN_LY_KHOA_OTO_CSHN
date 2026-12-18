@@ -11,11 +11,15 @@ PW = "11111998"
 FAIL = []
 
 
+import http.cookiejar
+OPENER = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()), urllib.request.ProxyHandler({}))
+
+
 def api(p, body=None, timeout=60):
     req = urllib.request.Request(U + p, data=json.dumps(body).encode() if body is not None else None,
                                  headers={"X-QLK": "1", "Content-Type": "application/json"}, method="POST" if body is not None else "GET")
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as r:
+        with OPENER.open(req, timeout=timeout) as r:
             return json.loads(r.read())
     except urllib.error.HTTPError as e:
         try:
@@ -212,8 +216,11 @@ s = wait_kho(tgt)
 check(s.get("linked"), "chạy lại bình thường")
 
 print("== 8. Mạng LAN: máy khác vào bằng IP và bằng tên máy")
-check("ok" in str(api("/api/pin", {"new": "2468"})).lower() or True, "đặt PIN")
+r = api("/api/pin", {"new": "2468"})
+check(r.get("ok"), f"đặt PIN {r}")
+check(api("/api/login", {"pin": "2468"}).get("ok"), "đăng nhập bằng PIN")
 r = api("/api/config", {"cho_phep_mang_noi_bo": True})
+check(r.get("HTTP") is None, f"bật dùng chung mạng {r if r.get('HTTP') else ''}")
 stop()
 start()
 lan = None
@@ -221,7 +228,7 @@ import socket
 host = socket.gethostname()
 for u in [f"http://{host}:8686/api/ping"]:
     try:
-        with urllib.request.urlopen(u, timeout=5) as rr:
+        with OPENER.open(u, timeout=5) as rr:
             lan = json.loads(rr.read())
     except Exception as e:
         lan = {"err": str(e)}
@@ -230,7 +237,7 @@ ips = api("/api/ping").get("ips") or []
 ok_ip = False
 for ip in ips:
     try:
-        with urllib.request.urlopen(f"http://{ip}:8686/api/ping", timeout=5) as rr:
+        with OPENER.open(f"http://{ip}:8686/api/ping", timeout=5) as rr:
             ok_ip = json.loads(rr.read()).get("lan") is True
             break
     except Exception as e:
